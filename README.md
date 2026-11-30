@@ -35,8 +35,9 @@ licensed under the [Elastic License 2.0](LICENSE): you may use, copy,
 modify, and **self-host** it freely — what you may not do is provide it
 to others as a managed (SaaS) service. The packages that end up in *your*
 code stay permissive: [`@extport/sdk`](packages/sdk),
-[`@extport/cli`](packages/cli), and [`@extport/wxt`](packages/wxt) are
-MIT-licensed.
+[`@extport/cli`](packages/cli), [`@extport/wxt`](packages/wxt), and the
+internal [`@extport/safari-xcode`](packages/safari-xcode) helper bundled
+into them are MIT-licensed.
 
 ## Layout
 
@@ -46,7 +47,8 @@ MIT-licensed.
 | `apps/dashboard` | Tenant dashboard (React + Vite) |
 | `packages/shared` | IDs, envelope encryption, API keys, version utils, shared types |
 | `packages/store-adapters` | `StoreAdapter` interface + per-store implementations |
-| `packages/cli` | `extport` CLI — `push`, `init` (scaffold a new extension), `safari-build` |
+| `packages/cli` | `extport` CLI — `push`, `init` (scaffold a new extension), `safari-build`, `port safari`, `port firefox` |
+| `packages/safari-xcode` | Internal MIT helper bundled into `@extport/cli` and `@extport/wxt` for Safari→Xcode project conversion |
 | `packages/sdk` | `@extport/sdk` — license activation + analytics client for extensions (successor to `@rxliuli/activation-client`) |
 | `packages/wxt` | `@extport/wxt` — WXT module: Safari→Xcode conversion, `extport.config.json` sync, analytics/consent wiring |
 
