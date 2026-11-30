@@ -1,0 +1,266 @@
+---
+import AnalyticsDiagram from './AnalyticsDiagram.astro'
+
+/**
+ * 5-module interactive tabbed workbench replacing the static feature wall.
+ * Follows modern-web-guidance `tabs`: initial hidden="until-found" on inactive
+ * panels, inner wrapper holds padding, no aria-controls, keyboard arrow support.
+ */
+---
+
+<section id="modules" class="sec-block">
+  <div class="wrap">
+    <div class="split-head">
+      <div>
+        <div class="sec-kicker">02 · FIVE INDEPENDENT MODULES</div>
+        <h2 class="sec-h2">Adopt only what your extension needs.</h2>
+      </div>
+      <p class="split-head-right">
+        Every module turns on per extension. Start with publishing or local porting today, add cross-store analytics or
+        Stripe monetization whenever you're ready.
+      </p>
+    </div>
+
+    <div class="workbench-shell" data-tabs>
+      <div class="tablist" role="tablist" {...({ focusgroup: 'tablist nomemory' } as any)} aria-label="ExtPort modules">
+        <button
+          type="button"
+          role="tab"
+          id="tab-pub"
+          data-tab="publishing"
+          aria-selected="true"
+          {...({ focusgroupstart: '' } as any)}
+        >
+          Publishing
+        </button>
+        <button type="button" role="tab" id="tab-an" data-tab="analytics" aria-selected="false">Analytics</button>
+        <button type="button" role="tab" id="tab-lic" data-tab="licensing" aria-selected="false">Licensing</button>
+        <button type="button" role="tab" id="tab-sub" data-tab="subscriptions" aria-selected="false">
+          Subscriptions
+        </button>
+        <button type="button" role="tab" id="tab-cli" data-tab="port" aria-selected="false">
+          Port &amp; Scaffold CLI
+        </button>
+      </div>
+
+      <div class="tabpanels">
+        <div role="tabpanel" aria-labelledby="tab-pub" data-panel="publishing">
+          <div class="panel-inner mod-grid">
+            <div class="mod-copy">
+              <h3>Latest-wins multi-store publishing</h3>
+              <p>
+                Stop juggling four consoles, four credential formats, and uneven review queues. Push from GitHub Actions
+                or your own machine and let extport reconcile every store target.
+              </p>
+              <ul class="mod-bullets">
+                <li>Infers extension, version, and build artifact from <code>extport.config.json</code></li>
+                <li>Retires superseded queued builds automatically when a newer release lands</li>
+                <li>Safari Xcode signing runs in your CI via <code>extport safari-build</code> — zero Apple key custody</li>
+              </ul>
+            </div>
+            <pre class="code-box"><code><span class="dim"># .github/workflows/release.yml</span>
+- uses: extport-dev/actions/push@v1
+  with:
+    store: chrome
+    api-key: $&#123;&#123; secrets.EXTPORT_API_KEY &#125;&#125;
+
+- uses: extport-dev/actions/push@v1
+  with:
+    store: firefox
+    api-key: $&#123;&#123; secrets.EXTPORT_API_KEY &#125;&#125;
+
+<span class="dim"># Or run locally with the same config</span>
+$ npx @extport/cli push</code></pre>
+          </div>
+        </div>
+
+        <div role="tabpanel" aria-labelledby="tab-an" data-panel="analytics" hidden="until-found">
+          <div class="panel-inner">
+            <div class="an-head">
+              <div>
+                <h3 class="an-title">Combined reach across every browser store</h3>
+                <p class="an-sub">
+                  One anonymous ping per install per day via <code>@extport/sdk/analytics</code> (or the
+                  <code>@extport/wxt</code> flag) — nightly rollups per extension and fleet-wide.
+                </p>
+              </div>
+              <span class="platform-chip">No cookies · No PII</span>
+            </div>
+            <AnalyticsDiagram />
+          </div>
+        </div>
+
+        <div role="tabpanel" aria-labelledby="tab-lic" data-panel="licensing" hidden="until-found">
+          <div class="panel-inner mod-grid">
+            <div class="mod-copy">
+              <h3>One-time activation codes, zero backend</h3>
+              <p>
+                Connect your own Stripe account once. Buyers pay through hosted checkout, receive their license code by
+                email, and manage devices in a self-service magic-link portal.
+              </p>
+              <ul class="mod-bullets">
+                <li>Payments settle straight into your Stripe account via Stripe Connect</li>
+                <li>Online verification with cached local state — deliberately no brittle client-side crypto</li>
+                <li>Automatic revocation on refund and lazy seat decay across devices</li>
+              </ul>
+            </div>
+            <pre class="code-box"><code>import &#123; createLicenseClient &#125; from '@extport/sdk'
+
+const license = createLicenseClient(&#123;
+  extensionId: 'ext_01j9...',
+&#125;)
+
+const state = await license.verify()
+if (state.status === 'active') &#123;
+  enableProFeatures()
+&#125;</code></pre>
+          </div>
+        </div>
+
+        <div role="tabpanel" aria-labelledby="tab-sub" data-panel="subscriptions" hidden="until-found">
+          <div class="panel-inner mod-grid">
+            <div class="mod-copy">
+              <h3>Recurring subscriptions via Stripe Connect</h3>
+              <p>
+                Built for account-based extensions with cloud sync, hosted AI quotas, or team features — skip writing
+                Stripe webhook handlers and billing portals from scratch.
+              </p>
+              <ul class="mod-bullets">
+                <li>Each plan maps 1:1 to a Stripe Price in your connected Stripe account</li>
+                <li>Duplicate-guarded checkout sessions and server-side entitlement checks</li>
+                <li>Native Buyer Portal for plan switches, cancellations, and invoices</li>
+              </ul>
+            </div>
+            <pre class="code-box"><code><span class="dim">// Server-side entitlement check</span>
+const res = await fetch(
+  'https://api.extport.dev/api/v1/subscriptions/entitlement?customer=usr_42',
+  &#123; headers: &#123; Authorization: `Bearer $&#123;env.EXTPORT_API_KEY&#125;` &#125; &#125;
+)
+const &#123; active, plan, currentPeriodEnd &#125; = await res.json()</code></pre>
+          </div>
+        </div>
+
+        <div role="tabpanel" aria-labelledby="tab-cli" data-panel="port" hidden="until-found">
+          <div class="panel-inner mod-grid">
+            <div class="mod-copy">
+              <h3>Scaffold from day one, or port existing MV3</h3>
+              <p>
+                Bootstrap a new WXT project wired for all four stores with <code>extport init</code>, or convert any
+                Chrome Web Store MV3 extension into a locally signed Safari or Firefox build — no login required.
+              </p>
+              <ul class="mod-bullets">
+                <li>Standalone macOS installer (<code>extport.dev/install.sh</code>) bundles the Node runtime</li>
+                <li>Automatic Safari runtime shim, manifest normalization &amp; macOS/iOS Xcode targets</li>
+                <li><code>@extport/cli</code>, <code>@extport/sdk</code>, <code>@extport/wxt</code> stay MIT licensed</li>
+              </ul>
+            </div>
+            <pre class="code-box"><code><span class="dim"># Convert any Chrome MV3 extension to Safari (Mac + iOS)</span>
+$ curl -fsSL https://extport.dev/install.sh | sh -s -- port safari \
+  https://chromewebstore.google.com/detail/...
+
+<span class="dim"># Or bootstrap a fresh 4-store extension</span>
+$ npx @extport/cli init</code></pre>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<style>
+  .sec-block {
+    margin-top: 96px;
+  }
+  .workbench-shell {
+    margin-top: 28px;
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    background: var(--card);
+    overflow: hidden;
+    box-shadow: var(--shadow-sm);
+  }
+  .workbench-shell .tablist {
+    padding: 4px 14px 0;
+    background: var(--bg-subtle);
+  }
+  .panel-inner {
+    padding: 24px;
+  }
+  .mod-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr);
+    gap: 24px;
+    align-items: start;
+  }
+  .mod-copy h3 {
+    margin: 0;
+    font-size: 20px;
+    letter-spacing: -0.02em;
+    font-weight: 600;
+  }
+  .mod-copy p {
+    margin: 10px 0 0;
+    font-size: 14.5px;
+    color: var(--muted-foreground);
+  }
+  .mod-bullets {
+    margin: 16px 0 0;
+    padding: 0;
+    list-style: none;
+    display: flex;
+    flex-direction: column;
+    gap: 9px;
+    font-size: 13.5px;
+  }
+  .mod-bullets li {
+    position: relative;
+    padding-left: 18px;
+  }
+  .mod-bullets li::before {
+    content: '→';
+    position: absolute;
+    left: 0;
+    top: 0;
+    font-family: var(--font-mono);
+    color: var(--subtle-foreground);
+    font-size: 12px;
+  }
+  .code-box {
+    margin: 0;
+    padding: 16px 18px;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: var(--background);
+    font-size: 12.5px;
+    line-height: 1.72;
+    overflow-x: auto;
+  }
+  .code-box .dim {
+    color: var(--subtle-foreground);
+  }
+  .an-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 18px;
+  }
+  .an-title {
+    margin: 0;
+    font-size: 19px;
+    font-weight: 600;
+    letter-spacing: -0.02em;
+  }
+  .an-sub {
+    margin: 4px 0 0;
+    font-size: 13.5px;
+    color: var(--muted-foreground);
+  }
+
+  @media (max-width: 900px) {
+    .mod-grid {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+</style>

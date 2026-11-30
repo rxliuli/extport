@@ -1,224 +1,679 @@
 ---
 import Layout from '../layouts/Layout.astro'
-import HeroDiagram from '../components/HeroDiagram.astro'
-import AnalyticsDiagram from '../components/AnalyticsDiagram.astro'
+import HeroDeck from '../components/HeroDeck.astro'
+import ReleasePipeline from '../components/ReleasePipeline.astro'
+import ModuleWorkbench from '../components/ModuleWorkbench.astro'
+import FleetMatrix from '../components/FleetMatrix.astro'
 
 const SIGN_IN_URL = 'https://dash.extport.dev'
 const DISCORD_URL = 'https://discord.gg/Va9kcSqu3f'
 const GITHUB_URL = 'https://github.com/rxliuli/extport'
 const DOCS_URL = 'https://docs.extport.dev'
-
-const FEATURES = [
-  {
-    title: 'One push, four stores',
-    body: 'Tag a release and extport submits it to the Chrome Web Store, Firefox Add-ons, Edge Add-ons, and the App Store — no store console required.',
-  },
-  {
-    title: 'One dashboard for review status',
-    body: 'See what’s live, in review, rejected, or stuck across every store, instead of checking four different consoles by hand.',
-  },
-  {
-    title: 'Analytics across every store',
-    body: 'One anonymous ping a day from your extension, and you get weekly actives, installs, and version adoption combined across all four stores.',
-  },
-  {
-    title: 'Licensing',
-    body: 'Sell activation codes through your own Stripe Payment Links: extport fulfills the purchase, emails the code, verifies activations via @extport/sdk, revokes on refunds, and gives buyers a self-service portal.',
-  },
-  {
-    title: 'CLI or GitHub Actions',
-    body: 'Drop a couple of steps into your existing release workflow, or run the same commands by hand from your own machine.',
-  },
-  {
-    title: 'Credentials, encrypted',
-    body: 'Store API keys and signing keys once, encrypted at rest per tenant. Rotate them without touching your CI configuration.',
-  },
-  {
-    title: 'Safari builds, without handing over your signing keys',
-    body: 'The CLI and GitHub Action wrap the Xcode build, signing, and upload Safari needs — in your own CI, with Apple credentials extport never sees. Review submission is handled server-side like every other store.',
-  },
-  {
-    title: 'A scaffold that starts you on every platform',
-    body: 'One CLI command bootstraps a new extension pre-wired to ship to Chrome, Firefox, Edge, and Safari from day one — bound to a real extension record before you write a line of code.',
-  },
-]
 ---
 
 <Layout
   title="extport — write one extension, reach every platform's users"
-  description="Chrome, Firefox, Edge, and Safari from one push — including Safari's Xcode build in your own CI — plus Stripe-powered licensing. Open source, self-hostable."
+  description="Chrome, Firefox, Edge, and Safari from one push — including Safari's Xcode build in your own CI — plus cross-store analytics, Stripe licensing & subscriptions, and local porting CLI. Open source, self-hostable."
 >
-  <div class="mx-auto flex min-h-svh max-w-5xl flex-col px-6">
-    <header class="flex items-center justify-between py-6">
-      <span class="text-lg font-bold tracking-tight">extport</span>
-      <div class="flex items-center gap-4">
-        <a href={DOCS_URL} class="text-sm font-medium text-muted-foreground hover:text-foreground">Docs</a>
-        <a href={GITHUB_URL} class="text-sm font-medium text-muted-foreground hover:text-foreground">GitHub</a>
-        <a
-          href={SIGN_IN_URL}
-          class="rounded-md border border-border px-3 py-1.5 text-sm font-medium transition-colors hover:bg-card"
-        >
-          Sign in
-        </a>
-      </div>
-    </header>
-
-    <section class="grid items-center gap-12 py-16 sm:py-24 lg:grid-cols-[minmax(0,1fr)_auto] lg:gap-16">
-      <div class="flex max-w-xl flex-col gap-6">
-        <h1 class="text-4xl font-bold tracking-tight sm:text-5xl">
-          Write one extension. Reach every platform's users.
-        </h1>
-        <p class="text-lg text-muted-foreground">
-          One push submits to Chrome, Firefox, Edge, and Safari — Safari's Xcode build included — and one dashboard
-          shows what's live, in review, rejected, or stuck. Open source, self-hostable.
-        </p>
-        <div class="flex flex-wrap items-center gap-3">
-          <a
-            href={SIGN_IN_URL}
-            class="rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground transition-opacity hover:opacity-90"
-          >
-            Sign in with GitHub
-          </a>
-          <a href={DISCORD_URL} class="text-sm font-medium text-muted-foreground underline underline-offset-4">
-            Join the Discord
-          </a>
+  <div class="page-shell">
+    <div class="sticky-header-wrap">
+      <header class="site-header">
+        <div class="wrap header-inner">
+          <div class="header-left">
+            <a href="/" class="brand-link">
+              <img src="/favicon.png" alt="" class="brand-mark" width="24" height="24" />
+              <span>extport</span>
+            </a>
+            <span class="header-crumb" aria-hidden="true">/</span>
+            <nav class="site-nav" aria-label="Main navigation">
+              <a href="#workflow" class="nav-link">Workflow</a>
+              <a href="#modules" class="nav-link">Modules</a>
+              <a href="#platform" class="nav-link">Platform</a>
+              <a href="#pricing" class="nav-link">Pricing</a>
+            </nav>
+          </div>
+          <div class="header-actions">
+            <a href={DOCS_URL} class="btn btn-ghost btn-sm">Docs</a>
+            <a href={GITHUB_URL} class="btn btn-ghost btn-sm">GitHub</a>
+            <a href={SIGN_IN_URL} class="btn btn-secondary btn-sm">Sign in</a>
+          </div>
         </div>
-      </div>
-      <div class="flex justify-center lg:justify-end">
-        <HeroDiagram />
-      </div>
-    </section>
+      </header>
+    </div>
 
-    <section class="border-t border-border py-16">
-      <div class="max-w-2xl">
-        <h2 class="text-sm font-semibold tracking-wide text-muted-foreground uppercase">Every extension, every store</h2>
-        <p class="mt-4 text-base leading-relaxed">
-          A browser extension is one of the only app formats that reaches desktop and mobile from a single codebase —
-          but every store has its own console, API, credential type, and review quirks. extport puts them on one page:
-          each extension, each store, the version that's live and the one still in review.
-        </p>
-      </div>
-      <figure class="mt-8">
-        <div
-          class="overflow-hidden rounded-lg border border-border bg-card shadow-sm [mask-image:linear-gradient(to_bottom,black_75%,transparent)]"
-        >
-          <picture>
-            <source srcset="/dashboard-dark.png" media="(prefers-color-scheme: dark)" />
-            <img
-              src="/dashboard-light.png"
-              width="1280"
-              height="780"
-              alt="The extport dashboard: a table of extensions with the live or in-review version for Chrome, Firefox, Edge, and Safari"
-              class="block aspect-[1280/640] w-full object-cover object-top"
-              loading="lazy"
-              decoding="async"
-            />
-          </picture>
-        </div>
-        <figcaption class="mt-3 text-sm text-muted-foreground">
-          The dashboard behind extport.dev's own extensions — green is live, amber is in review.
-        </figcaption>
-      </figure>
-    </section>
-
-    <section class="border-t border-border py-16">
-      <div class="max-w-2xl">
-        <h2 class="text-sm font-semibold tracking-wide text-muted-foreground uppercase">Your users, across every store</h2>
-        <p class="mt-4 text-base leading-relaxed">
-          One anonymous ping a day from your extension — a random id, its version, the UI language — and the
-          Analytics tab draws what no single store console can: weekly actives per store on one chart, and daily
-          actives by version, so you can watch a release roll out before you flip anything that rides on it.
-        </p>
-      </div>
-      <div class="mt-8">
-        <AnalyticsDiagram />
-      </div>
-    </section>
-
-    <section class="grid gap-8 border-t border-border py-16 md:grid-cols-2 md:gap-12">
-      <div>
-        <h2 class="text-sm font-semibold tracking-wide text-muted-foreground uppercase">How it works</h2>
-        <p class="mt-4 text-base leading-relaxed">
-          Add one step to the release workflow you already have. The file, version, and extension are inferred from
-          your build output and <code>extport.config.json</code>; push once, and every configured store target picks
-          it up.
-        </p>
-        <p class="mt-3 text-sm text-muted-foreground">
-          The same command runs from the <code>extport</code> CLI on your own machine.
-        </p>
-      </div>
-      <pre class="self-start overflow-x-auto rounded-lg border border-border bg-card p-4 text-sm leading-relaxed"><code>{`- uses: extport-dev/actions/push@v1
-  with:
-    store: chrome
-    api-key: \${{ secrets.EXTPORT_API_KEY }}`}</code></pre>
-    </section>
-
-    <section class="border-t border-border py-16">
-      <h2 class="text-sm font-semibold tracking-wide text-muted-foreground uppercase">What works today</h2>
-      <div class="mt-8 grid gap-8 sm:grid-cols-2 lg:grid-cols-4">
-        {
-          FEATURES.map((feature) => (
-            <div>
-              <h3 class="font-semibold">{feature.title}</h3>
-              <p class="mt-2 text-sm text-muted-foreground">{feature.body}</p>
+    <main>
+      <!-- HERO -->
+      <section class="hero drafting-grid">
+        <div class="wrap hero-inner">
+          <h1 class="hero-h1">
+            Write one extension,<br class="hero-br" />
+            <button
+              type="button"
+              class="emblem-btn"
+              id="emblem-btn"
+              title="extport — 4 browser stores, 1 push"
+              aria-label="Cycle product preview card"
+            >
+              <img src="/favicon.png" alt="" width="48" height="48" />
+            </button>
+            ship to every store.
+          </h1>
+          <p class="hero-sub">
+            One push submits to Chrome, Firefox, Edge, and Safari — Safari's Xcode build included — plus cross-store
+            analytics, Stripe licensing &amp; subscriptions, and a local porting CLI. Open source, self-hostable.
+          </p>
+          <div class="hero-actions">
+            <div class="cmd-pill">
+              <code id="hero-cmd"><span class="cmd-prompt">$</span>npx @extport/cli init</code>
+              <button type="button" class="cmd-copy" data-copy-btn data-copy-target="#hero-cmd">
+                <span data-copy-label>Copy</span>
+              </button>
             </div>
-          ))
-        }
-      </div>
-    </section>
+            <a href={SIGN_IN_URL} class="btn btn-primary btn-lg">Sign in with GitHub</a>
+            <a href={DOCS_URL} class="btn btn-ghost btn-lg">Read docs ↗</a>
+          </div>
 
-    <section id="pricing" class="border-t border-border py-16">
-      <div class="rounded-lg border border-border bg-card p-6 sm:p-8">
-        <div class="max-w-2xl">
-          <h2 class="font-semibold">Free while in beta — and open source</h2>
-          <p class="mt-2 text-sm text-muted-foreground">
-            Sign in with GitHub and start publishing — no waitlist. Exact prices will be set during the beta with
-            real users, but the shape is fixed now:
-          </p>
-          <ul class="mt-3 list-disc space-y-1 pl-5 text-sm text-muted-foreground">
-            <li>
-              The free tier is permanent: 3 extensions, analytics included, and licensing that only ever costs a
-              small percentage of sales you actually make.
-            </li>
-            <li>Paid plans will be about scale — more extensions for bigger fleets — never about unlocking basics.</li>
-            <li>
-              When pricing lands, nothing breaks retroactively: advance notice, and whatever you set up during the
-              beta keeps working.
-            </li>
-          </ul>
-          <p class="mt-3 text-sm text-muted-foreground">
-            The <a href={GITHUB_URL} class="underline underline-offset-4">source is on GitHub</a>{' '}
-            under the Elastic License 2.0 — self-hosting is explicitly allowed.
-          </p>
+          <HeroDeck />
         </div>
-        <div class="mt-4 flex flex-wrap gap-3">
-          <a
-            href={SIGN_IN_URL}
-            class="rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground transition-opacity hover:opacity-90"
-          >
-            Sign in with GitHub
-          </a>
-          <a
-            href={DISCORD_URL}
-            class="rounded-md border border-border px-4 py-2 text-sm font-medium transition-colors hover:bg-background"
-          >
-            Join the Discord
-          </a>
-        </div>
-      </div>
-    </section>
+      </section>
 
-    <footer
-      class="mt-auto flex flex-wrap items-center justify-between gap-4 border-t border-border py-8 text-sm text-muted-foreground"
-    >
-      <span>extport</span>
-      <div class="flex flex-wrap items-center gap-x-4 gap-y-2">
-        <a href={DOCS_URL} class="hover:text-foreground">Docs</a>
-        <a href={GITHUB_URL} class="hover:text-foreground">GitHub</a>
-        <a href={DISCORD_URL} class="hover:text-foreground">Discord</a>
-        <a href="/privacy" class="hover:text-foreground">Privacy</a>
-        <a href="/terms" class="hover:text-foreground">Terms</a>
+      <!-- SECTION 1: RECONCILIATION LOOP -->
+      <ReleasePipeline />
+
+      <!-- SECTION 2: 5-MODULE WORKBENCH -->
+      <ModuleWorkbench />
+
+      <!-- SECTION 3: FLEET CONTROL PLANE + LIVE HTML TABLE -->
+      <section id="platform" class="sec-block">
+        <div class="wrap">
+          <div class="split-head">
+            <div>
+              <div class="sec-kicker">03 · FLEET CONTROL PLANE</div>
+              <h2 class="sec-h2">Built for developers maintaining real fleets.</h2>
+              <p class="sec-lead">
+                extport's author runs 14+ live extensions across Chrome, Firefox, Edge, and Safari on the exact same
+                code paths as every tenant. Click any row below to inspect its status across all five targets.
+              </p>
+            </div>
+            <a href={SIGN_IN_URL} class="btn btn-primary btn-lg">Open dashboard</a>
+          </div>
+
+          <div class="pillars-grid">
+            <div class="pillar-card">
+              <div class="pillar-num">01</div>
+              <h3>One matrix, four consoles gone</h3>
+              <p>Track live versions next to in-review, overdue, or rejected releases across desktop and iOS.</p>
+            </div>
+            <div class="pillar-card">
+              <div class="pillar-num">02</div>
+              <h3>Per-tenant envelope encryption</h3>
+              <p>Store API credentials encrypted at rest once; rotate keys without editing a single CI workflow.</p>
+            </div>
+            <div class="pillar-card">
+              <div class="pillar-num">03</div>
+              <h3>Zero Apple key custody</h3>
+              <p>Xcode build, signing, and upload execute on your own runner. extport never sees your Apple certs.</p>
+            </div>
+            <div class="pillar-card">
+              <div class="pillar-num">04</div>
+              <h3>Open source &amp; self-hostable</h3>
+              <p>Platform runs on Cloudflare Workers + D1 + R2 under Elastic License 2.0; SDK &amp; CLI are MIT.</p>
+            </div>
+          </div>
+
+          <FleetMatrix />
+        </div>
+      </section>
+
+      <!-- SECTION 4: PRICING (aligned with real default 3-extension free tier limit) -->
+      <section id="pricing" class="sec-block">
+        <div class="wrap">
+          <div class="split-head">
+            <div>
+              <div class="sec-kicker">04 · SIMPLE &amp; PERMANENT SHAPE</div>
+              <h2 class="sec-h2">Free for up to 3 extensions. Open source to self-host.</h2>
+            </div>
+            <p class="split-head-right">
+              Sign in with GitHub and start publishing immediately — no waitlist. Every new account starts on the
+              permanent 3-extension free tier during beta; paid plans for larger fleets will land later with advance
+              notice and without paywalling basics.
+            </p>
+          </div>
+
+          <div class="pricing-grid">
+            <div class="price-card featured">
+              <div class="price-tier">
+                <span>Free</span>
+                <span class="tier-tag">Default · Permanent</span>
+              </div>
+              <div class="price-val tabular">$0</div>
+              <div class="price-note">Default plan for every account, including during beta</div>
+              <ul class="price-list">
+                <li>Up to 3 extensions across Chrome, Firefox, Edge &amp; Safari</li>
+                <li>Cross-store analytics included</li>
+                <li>Licensing &amp; subscriptions (small % only on real sales)</li>
+                <li>MIT-licensed CLI, WXT module &amp; local Safari/Firefox porting</li>
+              </ul>
+              <a href={SIGN_IN_URL} class="btn btn-primary">Sign in with GitHub</a>
+            </div>
+
+            <div class="price-card">
+              <div class="price-tier">
+                <span>Scale</span>
+                <span class="platform-chip">More than 3 extensions</span>
+              </div>
+              <div class="price-val">Fleet pricing</div>
+              <div class="price-note">Paid tiers for bigger fleets — finalized after beta</div>
+              <ul class="price-list">
+                <li>Higher extension limits — never paywalls core features</li>
+                <li>Exact pricing set with beta users, with advance notice</li>
+                <li>Everything set up during beta keeps working retroactively</li>
+                <li>Shipping more than 3 extensions in beta? Ping us on Discord</li>
+              </ul>
+              <a href={DISCORD_URL} class="btn btn-secondary">Request limit on Discord</a>
+            </div>
+
+            <div class="price-card">
+              <div class="price-tier">
+                <span>Self-Host</span>
+                <span class="platform-chip">Elastic License 2.0</span>
+              </div>
+              <div class="price-val">Open source</div>
+              <div class="price-note">Deploy the full stack on your own Cloudflare account</div>
+              <ul class="price-list">
+                <li>Cloudflare Workers + D1 + R2 — no extension cap</li>
+                <li>Elastic License 2.0 explicitly allows free self-hosting</li>
+                <li>MIT-licensed <code>@extport/cli</code>, <code>@extport/sdk</code>, <code>@extport/wxt</code></li>
+                <li>Full source &amp; migration history on GitHub</li>
+              </ul>
+              <a href={GITHUB_URL} class="btn btn-secondary">View on GitHub</a>
+            </div>
+          </div>
+
+          <div class="cta-box">
+            <div>
+              <h3>Ship your next release once.</h3>
+              <p>Initialize a 4-store extension in seconds, or connect your existing repo to the dashboard.</p>
+            </div>
+            <div class="cta-actions">
+              <a href={SIGN_IN_URL} class="btn btn-primary btn-lg">Sign in with GitHub</a>
+              <a href={DISCORD_URL} class="btn btn-secondary btn-lg">Join Discord</a>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="footer-band">
+      <div class="wrap">
+        <div class="footer-grid">
+          <div>
+            <a href="/" class="brand-link">
+              <img src="/favicon.png" alt="" class="brand-mark" width="24" height="24" />
+              <span>extport</span>
+            </a>
+            <p class="footer-tagline">
+              Write one browser extension, reach every platform's users. Open source, built on Cloudflare Workers.
+            </p>
+          </div>
+          <div class="footer-col">
+            <h4>Product</h4>
+            <ul>
+              <li><a href="#workflow">Publishing</a></li>
+              <li><a href="#modules">Analytics</a></li>
+              <li><a href="#modules">Licensing &amp; Subscriptions</a></li>
+              <li><a href="#pricing">Pricing</a></li>
+            </ul>
+          </div>
+          <div class="footer-col">
+            <h4>Resources</h4>
+            <ul>
+              <li><a href={DOCS_URL}>Documentation</a></li>
+              <li><a href={GITHUB_URL}>GitHub</a></li>
+              <li><a href={DISCORD_URL}>Discord</a></li>
+            </ul>
+          </div>
+          <div class="footer-col">
+            <h4>Legal</h4>
+            <ul>
+              <li><a href="/privacy">Privacy</a></li>
+              <li><a href="/terms">Terms</a></li>
+            </ul>
+          </div>
+        </div>
+
+        <div class="footer-watermark" aria-hidden="true">extport</div>
+
+        <div class="footer-bottom">
+          <span>© 2026 extport · Elastic License 2.0 &amp; MIT</span>
+          <span>Chrome · Firefox · Edge · Safari</span>
+        </div>
       </div>
     </footer>
   </div>
 </Layout>
+
+<style>
+  .header-inner {
+    height: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+  }
+  .header-left {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-width: 0;
+  }
+  .header-crumb {
+    color: var(--subtle-foreground);
+    font-size: 14px;
+    user-select: none;
+  }
+  .site-nav {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+  }
+  .nav-link {
+    padding: 6px 10px;
+    border-radius: 6px;
+    font-size: 13.5px;
+    color: var(--muted-foreground);
+    transition:
+      color 150ms ease,
+      background-color 150ms ease;
+  }
+  .nav-link:hover {
+    color: var(--foreground);
+    background: var(--surface-2);
+  }
+  .header-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  /* Hero */
+  .hero {
+    position: relative;
+    margin-top: calc(var(--header-h) * -1);
+    padding: calc(var(--header-h) + 64px) 0 56px;
+    overflow: hidden;
+  }
+  .hero-inner {
+    text-align: center;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+  }
+  .hero-h1 {
+    margin: 0;
+    font-size: clamp(2.25rem, 5vw, 4.15rem);
+    line-height: 1.07;
+    letter-spacing: -0.04em;
+    font-weight: 600;
+    max-width: 22ch;
+    text-wrap: balance;
+  }
+  .hero-br {
+    display: inline;
+  }
+  @media (max-width: 540px) {
+    .hero-br {
+      display: none;
+    }
+  }
+  .emblem-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 0.92em;
+    height: 0.92em;
+    vertical-align: -0.14em;
+    margin: 0 0.08em;
+    border-radius: 0.24em;
+    border: 1px solid var(--border-strong);
+    background: var(--card);
+    box-shadow: var(--shadow-card);
+    transform: rotate(-4deg);
+    cursor: pointer;
+    transition:
+      transform 220ms var(--ease),
+      border-color 180ms ease;
+  }
+  .emblem-btn:hover {
+    transform: rotate(0deg) scale(1.06);
+    border-color: var(--foreground);
+  }
+  .emblem-btn:active {
+    transform: rotate(-2deg) scale(0.96);
+  }
+  .emblem-btn img {
+    width: 72%;
+    height: 72%;
+    border-radius: 0.14em;
+    display: block;
+  }
+  .hero-sub {
+    margin: 22px 0 0;
+    max-width: 58ch;
+    font-size: 16.5px;
+    line-height: 1.62;
+    color: var(--muted-foreground);
+    text-wrap: balance;
+  }
+  .hero-actions {
+    margin-top: 28px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+  }
+
+  /* Sections */
+  .sec-block {
+    margin-top: 96px;
+  }
+  .pillars-grid {
+    margin-top: 28px;
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 14px;
+  }
+  .pillar-card {
+    padding: 18px;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: var(--card);
+  }
+  .pillar-num {
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    color: var(--subtle-foreground);
+  }
+  .pillar-card h3 {
+    margin: 10px 0 6px;
+    font-size: 14.5px;
+    font-weight: 600;
+  }
+  .pillar-card p {
+    margin: 0;
+    font-size: 13px;
+    line-height: 1.55;
+    color: var(--muted-foreground);
+  }
+
+  /* Pricing */
+  .pricing-grid {
+    margin-top: 28px;
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 14px;
+  }
+  .price-card {
+    display: flex;
+    flex-direction: column;
+    padding: 24px;
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    background: var(--card);
+  }
+  .price-card.featured {
+    border-color: var(--border-strong);
+    box-shadow: var(--shadow-sm);
+  }
+  .price-tier {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 14px;
+    font-weight: 600;
+  }
+  .tier-tag {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    padding: 2px 8px;
+    border-radius: 999px;
+    background: var(--status-live-bg);
+    color: var(--status-live);
+  }
+  .price-val {
+    margin-top: 14px;
+    font-size: 30px;
+    font-weight: 600;
+    letter-spacing: -0.03em;
+    line-height: 1.1;
+  }
+  .price-note {
+    margin-top: 6px;
+    font-size: 13px;
+    color: var(--muted-foreground);
+  }
+  .price-list {
+    margin: 18px 0 22px;
+    padding: 16px 0 0;
+    border-top: 1px solid var(--border);
+    list-style: none;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    font-size: 13px;
+    color: var(--muted-foreground);
+    flex: 1;
+  }
+  .price-list li::before {
+    content: '✓ ';
+    color: var(--status-live);
+    font-family: var(--font-mono);
+  }
+  .cta-box {
+    margin-top: 64px;
+    padding: 32px;
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    background: var(--card);
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 20px;
+  }
+  .cta-box h3 {
+    margin: 0;
+    font-size: 21px;
+    font-weight: 600;
+    letter-spacing: -0.02em;
+  }
+  .cta-box p {
+    margin: 6px 0 0;
+    font-size: 14px;
+    color: var(--muted-foreground);
+  }
+  .cta-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+
+  /* Footer band */
+  .footer-band {
+    margin-top: 96px;
+    border-top: 1px solid var(--border);
+    background: linear-gradient(
+      to bottom,
+      var(--background) 0%,
+      color-mix(in oklch, var(--surface-2) 45%, var(--background)) 100%
+    );
+    padding: 56px 0 28px;
+    overflow: hidden;
+  }
+  .footer-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1.6fr) repeat(3, minmax(0, 1fr));
+    gap: 32px;
+  }
+  .footer-tagline {
+    margin: 12px 0 0;
+    font-size: 13.5px;
+    color: var(--muted-foreground);
+    max-width: 34ch;
+  }
+  .footer-col h4 {
+    margin: 0 0 12px;
+    font-size: 12.5px;
+    font-weight: 600;
+  }
+  .footer-col ul {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .footer-col a {
+    font-size: 13.5px;
+    color: var(--muted-foreground);
+    transition: color 140ms ease;
+  }
+  .footer-col a:hover {
+    color: var(--foreground);
+  }
+  .footer-watermark {
+    margin-top: 44px;
+    font-size: clamp(4.2rem, 15vw, 10.5rem);
+    font-weight: 700;
+    letter-spacing: -0.055em;
+    line-height: 0.88;
+    color: color-mix(in oklch, var(--foreground) 7%, transparent);
+    user-select: none;
+    pointer-events: none;
+    text-align: center;
+  }
+  .footer-bottom {
+    margin-top: 24px;
+    padding-top: 20px;
+    border-top: 1px solid var(--border);
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    font-size: 12.5px;
+    color: var(--subtle-foreground);
+  }
+
+  @media (max-width: 960px) {
+    .pillars-grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    .pricing-grid {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+  @media (max-width: 768px) {
+    .header-crumb,
+    .site-nav {
+      display: none;
+    }
+    .footer-grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+  @media (max-width: 540px) {
+    .pillars-grid,
+    .footer-grid {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+</style>
+
+<script>
+  // Sticky header fallback for browsers without CSS scroll-state queries
+  if (!CSS.supports('container-type', 'scroll-state')) {
+    document.querySelectorAll<HTMLElement>('.sticky-header-wrap').forEach((wrap) => {
+      const sentinel = document.createElement('div')
+      sentinel.style.cssText = 'position:absolute;top:0;left:0;width:1px;height:1px;pointer-events:none;'
+      wrap.parentElement?.insertBefore(sentinel, wrap)
+      const io = new IntersectionObserver(([entry]) => wrap.classList.toggle('is-stuck', !entry.isIntersecting), {
+        threshold: [0],
+      })
+      io.observe(sentinel)
+    })
+  }
+
+  // Copy buttons
+  document.querySelectorAll<HTMLButtonElement>('[data-copy-btn]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const sel = btn.dataset.copyTarget
+      const raw = sel ? document.querySelector(sel)?.textContent?.replace(/^\$\s*/, '').trim() : btn.dataset.copyText
+      if (!raw) return
+      try {
+        await navigator.clipboard.writeText(raw)
+      } catch {
+        return
+      }
+      const label = btn.querySelector<HTMLElement>('[data-copy-label]')
+      const prev = label?.textContent ?? 'Copy'
+      btn.dataset.copied = 'true'
+      if (label) label.textContent = 'Copied'
+      setTimeout(() => {
+        delete btn.dataset.copied
+        if (label) label.textContent = prev
+      }, 1500)
+    })
+  })
+
+  // Accessible tabs (arrow-key fallback + beforematch for hidden="until-found")
+  document.querySelectorAll<HTMLElement>('[data-tabs]').forEach((group) => {
+    const tabs = Array.from(group.querySelectorAll<HTMLButtonElement>('[role="tab"]'))
+    const panels = Array.from(group.querySelectorAll<HTMLElement>('[role="tabpanel"]'))
+    if (!tabs.length) return
+
+    const selectTab = (tab: HTMLButtonElement, moveFocus = false) => {
+      const key = tab.dataset.tab
+      tabs.forEach((t) => {
+        const active = t === tab
+        t.setAttribute('aria-selected', String(active))
+        t.tabIndex = active ? 0 : -1
+        t.toggleAttribute('focusgroupstart', active)
+      })
+      panels.forEach((p) => {
+        const match = p.dataset.panel === key
+        if (match) p.hidden = false
+        else p.setAttribute('hidden', 'until-found')
+      })
+      tab.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+      if (moveFocus) tab.focus()
+    }
+
+    tabs.forEach((tab, idx) => {
+      tab.tabIndex = tab.getAttribute('aria-selected') === 'true' ? 0 : -1
+      tab.addEventListener('click', () => selectTab(tab))
+      tab.addEventListener('keydown', (e) => {
+        let next = -1
+        if (e.key === 'ArrowRight') next = (idx + 1) % tabs.length
+        else if (e.key === 'ArrowLeft') next = (idx - 1 + tabs.length) % tabs.length
+        else if (e.key === 'Home') next = 0
+        else if (e.key === 'End') next = tabs.length - 1
+        if (next >= 0) {
+          e.preventDefault()
+          selectTab(tabs[next], true)
+        }
+      })
+    })
+
+    panels.forEach((panel) => {
+      panel.addEventListener('beforematch', () => {
+        const key = panel.dataset.panel
+        const tab = tabs.find((t) => t.dataset.tab === key)
+        if (tab) selectTab(tab)
+      })
+    })
+  })
+</script>

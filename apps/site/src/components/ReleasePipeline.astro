@@ -1,0 +1,388 @@
+---
+/**
+ * Interactive 4-step reconciliation pipeline showcasing how one push reaches
+ * Chrome, Firefox, Edge, and Safari while keeping Apple signing keys in user CI.
+ */
+---
+
+<section id="workflow" class="pipeline-band">
+  <div class="wrap">
+    <div class="split-head">
+      <div>
+        <div class="sec-kicker">01 · RECONCILIATION LOOP</div>
+        <h2 class="sec-h2">One push. Every store reconciled.</h2>
+      </div>
+      <p class="split-head-right">
+        Tag a release once. extport tracks what's queued, in review, live, or rejected across all four stores — while
+        Safari's Xcode build and signing stay strictly inside your own CI runner.
+      </p>
+    </div>
+
+    <div class="pipe-stage" id="pipe-stage" data-step="3">
+      <div class="pipe-panel">
+        <div class="pipe-panel-bar">
+          <span id="pipe-src-title">release.yml · GitHub Actions</span>
+          <button type="button" class="btn btn-ghost btn-sm pipe-mode-btn" id="pipe-mode-btn">Switch to CLI</button>
+        </div>
+        <pre class="pipe-code" id="pipe-code"><code>- uses: extport-dev/actions/push@v1
+  with:
+    store: chrome
+    api-key: $&#123;&#123; secrets.EXTPORT_API_KEY &#125;&#125;
+
+<span class="dim"># Safari Xcode build runs on your macos runner</span>
+- run: npx @extport/cli safari-build --upload
+<span class="ok">✓ 1.8.4 queued across 4 store targets</span></code></pre>
+      </div>
+
+      <svg class="pipe-wires" viewBox="0 0 84 252" aria-hidden="true">
+        <path class="pipe-track" d="M0 126 C42 126 42 34 84 34" />
+        <path class="pipe-track" d="M0 126 C42 126 42 96 84 96" />
+        <path class="pipe-track" d="M0 126 C42 126 42 158 84 158" />
+        <path class="pipe-track" d="M0 126 C42 126 42 220 84 220" />
+        <path class="pipe-signal" pathLength="1" d="M0 126 C42 126 42 34 84 34" />
+        <path class="pipe-signal" pathLength="1" d="M0 126 C42 126 42 96 84 96" style="transition-delay: 60ms" />
+        <path class="pipe-signal" pathLength="1" d="M0 126 C42 126 42 158 84 158" style="transition-delay: 120ms" />
+        <path class="pipe-signal" pathLength="1" d="M0 126 C42 126 42 220 84 220" style="transition-delay: 180ms" />
+      </svg>
+
+      <div class="pipe-panel">
+        <div class="pipe-panel-bar">
+          <span>Store targets · v1.8.4</span>
+          <span class="tabular" id="pipe-summary" style="color: var(--status-live)">4 / 4 live</span>
+        </div>
+        <ul class="store-list">
+          <li class="store-item" data-store="chrome" data-state="live">
+            <div>
+              <div class="store-name">Chrome Web Store</div>
+              <div class="store-meta" data-meta>Published automatically via CWS API</div>
+            </div>
+            <span class="v-sum v-live" data-badge><i class="v-dot"></i>live · 1.8.4</span>
+          </li>
+          <li class="store-item" data-store="firefox" data-state="live">
+            <div>
+              <div class="store-name">Firefox Add-ons (AMO)</div>
+              <div class="store-meta" data-meta>Source zip + signed XPI reconciled</div>
+            </div>
+            <span class="v-sum v-live" data-badge><i class="v-dot"></i>live · 1.8.4</span>
+          </li>
+          <li class="store-item" data-store="edge" data-state="live">
+            <div>
+              <div class="store-name">Edge Add-ons</div>
+              <div class="store-meta" data-meta>Partner Center v1.1 API synced</div>
+            </div>
+            <span class="v-sum v-live" data-badge><i class="v-dot"></i>live · 1.8.4</span>
+          </li>
+          <li class="store-item" data-store="safari" data-state="live">
+            <div>
+              <div class="store-name">
+                App Store
+                <span class="platform-chip">macos</span>
+                <span class="platform-chip">ios</span>
+              </div>
+              <div class="store-meta" data-meta>Signed in your CI · review submitted server-side</div>
+            </div>
+            <span class="v-sum v-live" data-badge><i class="v-dot"></i>live · 1.8.4</span>
+          </li>
+        </ul>
+      </div>
+    </div>
+
+    <div class="pipe-steps" role="group" aria-label="Pipeline stages">
+      <button type="button" class="step-btn" data-pipe-step="0" aria-pressed="false">
+        <span class="step-num">STEP 01</span>
+        <span class="step-title">Tag &amp; upload build</span>
+      </button>
+      <button type="button" class="step-btn" data-pipe-step="1" aria-pressed="false">
+        <span class="step-num">STEP 02</span>
+        <span class="step-title">Safari signs in your CI</span>
+      </button>
+      <button type="button" class="step-btn" data-pipe-step="2" aria-pressed="false">
+        <span class="step-num">STEP 03</span>
+        <span class="step-title">Reconcile store reviews</span>
+      </button>
+      <button type="button" class="step-btn" data-pipe-step="3" aria-pressed="true">
+        <span class="step-num">STEP 04</span>
+        <span class="step-title">Live across all four</span>
+      </button>
+    </div>
+  </div>
+</section>
+
+<style>
+  .pipeline-band {
+    margin-top: 88px;
+    border-block: 1px solid var(--border);
+    background-color: var(--bg-subtle);
+    background-image:
+      linear-gradient(to right, var(--grid-line) 1px, transparent 1px),
+      linear-gradient(to bottom, var(--grid-line) 1px, transparent 1px);
+    background-size: 64px 64px;
+    padding: 72px 0;
+  }
+  .pipe-stage {
+    margin-top: 36px;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 84px minmax(0, 1.05fr);
+    align-items: center;
+  }
+  .pipe-panel {
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    background: var(--card);
+    overflow: hidden;
+    box-shadow: var(--shadow-sm);
+    min-width: 0;
+  }
+  .pipe-panel-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 10px 14px;
+    border-bottom: 1px solid var(--border);
+    background: var(--bg-subtle);
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    color: var(--muted-foreground);
+  }
+  .pipe-mode-btn {
+    height: 24px;
+    padding: 0 8px;
+    font-size: 11.5px;
+    font-family: var(--font-sans);
+  }
+  .pipe-code {
+    margin: 0;
+    padding: 16px;
+    font-size: 12.5px;
+    line-height: 1.75;
+    overflow-x: auto;
+    color: var(--foreground);
+  }
+  .pipe-code :global(.dim) {
+    color: var(--subtle-foreground);
+  }
+  .pipe-code :global(.ok) {
+    color: var(--status-live);
+  }
+  .pipe-wires {
+    width: 84px;
+    height: 252px;
+    display: block;
+  }
+  .pipe-track {
+    stroke: var(--border-strong);
+    stroke-width: 1.5;
+    fill: none;
+  }
+  .pipe-signal {
+    stroke: var(--status-progress);
+    stroke-width: 2;
+    fill: none;
+    stroke-linecap: round;
+    stroke-dasharray: 1;
+    stroke-dashoffset: 1;
+    transition:
+      stroke-dashoffset 450ms var(--ease),
+      stroke 250ms ease;
+  }
+  .pipe-stage[data-step='1'] .pipe-signal,
+  .pipe-stage[data-step='2'] .pipe-signal,
+  .pipe-stage[data-step='3'] .pipe-signal {
+    stroke-dashoffset: 0;
+  }
+  .pipe-stage[data-step='3'] .pipe-signal {
+    stroke: var(--status-live);
+  }
+  .store-list {
+    list-style: none;
+    margin: 0;
+    padding: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .store-item {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 10px;
+    padding: 11px 14px;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: var(--background);
+    transition: border-color 220ms ease;
+  }
+  .store-item[data-state='live'] {
+    border-color: color-mix(in oklch, var(--status-live) 34%, var(--border));
+  }
+  .store-item[data-state='review'] {
+    border-color: color-mix(in oklch, var(--status-progress) 36%, var(--border));
+  }
+  .store-name {
+    font-size: 13.5px;
+    font-weight: 500;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 7px;
+  }
+  .store-meta {
+    font-size: 11.5px;
+    color: var(--subtle-foreground);
+    margin-top: 2px;
+  }
+  .pipe-steps {
+    margin-top: 20px;
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 10px;
+  }
+  .step-btn {
+    text-align: left;
+    padding: 12px 14px;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: var(--card);
+    cursor: pointer;
+    transition:
+      border-color 180ms ease,
+      background-color 180ms ease;
+  }
+  .step-btn:hover {
+    border-color: var(--border-strong);
+  }
+  .step-btn[aria-pressed='true'] {
+    border-color: var(--foreground);
+    background: var(--surface-2);
+  }
+  .step-num {
+    display: block;
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: var(--subtle-foreground);
+  }
+  .step-title {
+    display: block;
+    margin-top: 3px;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--foreground);
+  }
+
+  @media (max-width: 960px) {
+    .pipe-stage {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 12px;
+    }
+    .pipe-wires {
+      display: none;
+    }
+    .pipe-steps {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+  @media (max-width: 540px) {
+    .pipe-steps {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+</style>
+
+<script>
+  const stage = document.getElementById('pipe-stage')
+  const stepBtns = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-pipe-step]'))
+  const summary = document.getElementById('pipe-summary')
+  const storeRows = Array.from(document.querySelectorAll<HTMLElement>('#pipe-stage .store-item'))
+  const modeBtn = document.getElementById('pipe-mode-btn')
+  const srcTitle = document.getElementById('pipe-src-title')
+  const pipeCode = document.getElementById('pipe-code')
+
+  type StoreState = 'queued' | 'review' | 'live'
+  interface StepDef {
+    summary: string
+    color: string
+    stores: Record<string, [StoreState, string]>
+  }
+
+  const statesByStep: StepDef[] = [
+    {
+      summary: 'Uploading artifact · v1.8.4',
+      color: 'var(--muted-foreground)',
+      stores: {
+        chrome: ['queued', 'Waiting for artifact upload'],
+        firefox: ['queued', 'Waiting for artifact upload'],
+        edge: ['queued', 'Waiting for artifact upload'],
+        safari: ['queued', 'Preparing Xcode project in CI'],
+      },
+    },
+    {
+      summary: 'Safari signing in your CI · 3 queued',
+      color: 'var(--status-progress)',
+      stores: {
+        chrome: ['review', 'Submitted via Chrome Web Store API'],
+        firefox: ['review', 'AMO automated validation running'],
+        edge: ['queued', 'Queued for Partner Center upload'],
+        safari: ['review', 'Signed locally in CI · uploaded to App Store'],
+      },
+    },
+    {
+      summary: '2 live · 2 in review',
+      color: 'var(--status-progress)',
+      stores: {
+        chrome: ['live', 'Published automatically via CWS API'],
+        firefox: ['live', 'Signed XPI live on AMO'],
+        edge: ['review', 'Partner Center review in progress'],
+        safari: ['review', 'App Store review submitted server-side'],
+      },
+    },
+    {
+      summary: '4 / 4 live',
+      color: 'var(--status-live)',
+      stores: {
+        chrome: ['live', 'Published automatically via CWS API'],
+        firefox: ['live', 'Source zip + signed XPI reconciled'],
+        edge: ['live', 'Partner Center v1.1 API synced'],
+        safari: ['live', 'Signed in your CI · review submitted server-side'],
+      },
+    },
+  ]
+
+  const applyStep = (step: number) => {
+    if (!stage || !summary) return
+    stage.dataset.step = String(step)
+    const cfg = statesByStep[step]
+    summary.textContent = cfg.summary
+    summary.style.color = cfg.color
+    stepBtns.forEach((b) => b.setAttribute('aria-pressed', String(Number(b.dataset.pipeStep) === step)))
+    storeRows.forEach((row) => {
+      const key = row.dataset.store ?? ''
+      const [st, msg] = cfg.stores[key]
+      row.dataset.state = st
+      const meta = row.querySelector('[data-meta]')
+      if (meta) meta.textContent = msg
+      const badge = row.querySelector('[data-badge]')
+      if (badge) {
+        badge.className = `v-sum ${st === 'live' ? 'v-live' : 'v-progress'}`
+        const dotStyle = st === 'queued' ? 'opacity:0.5' : ''
+        const text = st === 'live' ? 'live · 1.8.4' : st === 'review' ? '1.8.3 → 1.8.4' : 'queued'
+        badge.innerHTML = `<i class="v-dot" style="${dotStyle}"></i>${text}`
+      }
+    })
+  }
+
+  stepBtns.forEach((b) => b.addEventListener('click', () => applyStep(Number(b.dataset.pipeStep))))
+  applyStep(3)
+
+  let cliMode = false
+  modeBtn?.addEventListener('click', () => {
+    cliMode = !cliMode
+    modeBtn.textContent = cliMode ? 'Switch to GitHub Actions' : 'Switch to CLI'
+    if (srcTitle) srcTitle.textContent = cliMode ? 'terminal · local machine' : 'release.yml · GitHub Actions'
+    if (pipeCode) {
+      pipeCode.innerHTML = cliMode
+        ? `<code><span class="dim">$</span> npx @extport/cli push\n<span class="dim">→</span> Inferring extension from extport.config.json\n<span class="dim">→</span> Uploading dist/my-extension-1.8.4.zip\n<span class="dim">$</span> npx @extport/cli safari-build --upload\n<span class="ok">✓ 1.8.4 queued across 4 store targets</span></code>`
+        : `<code>- uses: extport-dev/actions/push@v1\n  with:\n    store: chrome\n    api-key: \${{ secrets.EXTPORT_API_KEY }}\n\n<span class="dim"># Safari Xcode build runs on your macos runner</span>\n- run: npx @extport/cli safari-build --upload\n<span class="ok">✓ 1.8.4 queued across 4 store targets</span></code>`
+    }
+  })
+</script>

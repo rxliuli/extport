@@ -1,0 +1,559 @@
+---
+/**
+ * Live interactive HTML table mirroring the current dashboard's Extensions matrix
+ * (apps/dashboard/src/routes/index.tsx + VersionSummary.tsx):
+ * - 5 columns: Chrome, Firefox, Edge, Safari (macOS), Safari (iOS)
+ * - 4 semantic status states: Live (green), Live → in review (blue),
+ *   Review overdue (amber), Rejected / failed (red)
+ * - Filter pills (All / Needs action / In review / Up to date) + search + clickable row details
+ * - Responsive container-query card stacking on narrow containers (< 680px)
+ */
+
+type CellTone = 'live' | 'progress' | 'overdue' | 'bad' | 'none'
+
+interface Cell {
+  tone: CellTone
+  text: string
+}
+
+interface FleetRow {
+  name: string
+  health: 'action' | 'in_flight' | 'ok'
+  chrome: Cell
+  firefox: Cell
+  edge: Cell
+  safariMac: Cell
+  safariIos: Cell
+  summary: string
+  updated: string
+}
+
+const ROWS: FleetRow[] = [
+  {
+    name: 'Twitter Blocker',
+    health: 'action',
+    chrome: { tone: 'progress', text: '0.3.23 → 0.3.24' },
+    firefox: { tone: 'live', text: '0.3.24' },
+    edge: { tone: 'overdue', text: '0.3.23 → 0.3.24' },
+    safariMac: { tone: 'progress', text: '0.3.23 → 0.3.24' },
+    safariIos: { tone: 'progress', text: '0.3.23 → 0.3.24' },
+    summary: 'Edge review past 10-day threshold (0.3.24) · Firefox already live, Chrome & Safari in normal review.',
+    updated: 'reconciled 2m ago',
+  },
+  {
+    name: 'Twitter Filter',
+    health: 'action',
+    chrome: { tone: 'live', text: '0.0.67' },
+    firefox: { tone: 'live', text: '0.0.67' },
+    edge: { tone: 'bad', text: '0.0.66 · 0.0.67 rejected' },
+    safariMac: { tone: 'live', text: '0.0.67' },
+    safariIos: { tone: 'live', text: '0.0.67' },
+    summary: 'Edge rejected 0.0.67 (permission note needed) · 0.0.66 remains live for Edge users while 0.0.67 is live elsewhere.',
+    updated: 'reconciled 4m ago',
+  },
+  {
+    name: 'Imp Translate',
+    health: 'in_flight',
+    chrome: { tone: 'live', text: '0.1.1' },
+    firefox: { tone: 'live', text: '0.1.1' },
+    edge: { tone: 'progress', text: '0.1.0 → 0.1.1' },
+    safariMac: { tone: 'live', text: '0.1.1' },
+    safariIos: { tone: 'live', text: '0.1.1' },
+    summary: '0.1.1 live on Chrome, Firefox & Safari (macOS + iOS) · Edge Partner Center review in progress (day 2).',
+    updated: 'reconciled 2m ago',
+  },
+  {
+    name: 'Twitter Exporter',
+    health: 'in_flight',
+    chrome: { tone: 'progress', text: '0.8.59 → 0.8.60' },
+    firefox: { tone: 'live', text: '0.8.60' },
+    edge: { tone: 'progress', text: '0.8.59 → 0.8.60' },
+    safariMac: { tone: 'none', text: '—' },
+    safariIos: { tone: 'none', text: '—' },
+    summary: '0.8.60 live on Firefox · Chrome & Edge submitted automatically and waiting on store review.',
+    updated: 'reconciled 3m ago',
+  },
+  {
+    name: 'Redirector',
+    health: 'ok',
+    chrome: { tone: 'live', text: '0.17.8' },
+    firefox: { tone: 'live', text: '0.17.8' },
+    edge: { tone: 'live', text: '0.17.8' },
+    safariMac: { tone: 'live', text: '0.17.8' },
+    safariIos: { tone: 'live', text: '0.17.8' },
+    summary: '0.17.8 live and reconciled across all five browser targets (Chrome, Firefox, Edge, Safari macOS & iOS).',
+    updated: 'reconciled 2m ago',
+  },
+  {
+    name: 'IDBPort',
+    health: 'ok',
+    chrome: { tone: 'live', text: '0.1.12' },
+    firefox: { tone: 'live', text: '0.1.12' },
+    edge: { tone: 'live', text: '0.1.12' },
+    safariMac: { tone: 'live', text: '0.1.12' },
+    safariIos: { tone: 'live', text: '0.1.12' },
+    summary: '0.1.12 live across Chrome, Firefox, Edge, Safari macOS & Safari iOS.',
+    updated: 'reconciled 5m ago',
+  },
+  {
+    name: 'Gmail Notifier',
+    health: 'ok',
+    chrome: { tone: 'live', text: '0.5.4' },
+    firefox: { tone: 'live', text: '0.5.4' },
+    edge: { tone: 'live', text: '0.5.4' },
+    safariMac: { tone: 'live', text: '0.5.4' },
+    safariIos: { tone: 'none', text: '—' },
+    summary: '0.5.4 live on all four configured desktop browser targets.',
+    updated: 'reconciled 5m ago',
+  },
+  {
+    name: 'BilingualTube',
+    health: 'ok',
+    chrome: { tone: 'live', text: '0.2.1' },
+    firefox: { tone: 'live', text: '0.2.1' },
+    edge: { tone: 'live', text: '0.2.1' },
+    safariMac: { tone: 'live', text: '0.2.1' },
+    safariIos: { tone: 'none', text: '—' },
+    summary: '0.2.1 live across Chrome, Firefox, Edge, and Safari macOS.',
+    updated: 'reconciled 6m ago',
+  },
+]
+
+const counts = {
+  all: ROWS.length,
+  action: ROWS.filter((r) => r.health === 'action').length,
+  in_flight: ROWS.filter((r) => r.health === 'in_flight').length,
+  ok: ROWS.filter((r) => r.health === 'ok').length,
+}
+
+const cellClass = (tone: CellTone) =>
+  tone === 'none' ? 'v-dash' : `v-sum ${tone === 'live' ? 'v-live' : tone === 'progress' ? 'v-progress' : tone === 'overdue' ? 'v-overdue' : 'v-bad'}`
+---
+
+<div class="win-frame fleet-frame" id="fleet-matrix">
+  <div class="win-bar">
+    <span class="win-dots" aria-hidden="true"><i></i><i></i><i></i></span>
+    <span>dash.extport.dev / extensions · live HTML preview</span>
+    <span class="tabular">{counts.all} extensions · {counts.action} need action</span>
+  </div>
+
+  <!-- Compact attention banner mirroring dashboard's Needs your action section -->
+  <div class="attention-strip">
+    <div class="att-item">
+      <span class="v-dot" style="background: var(--status-bad)" aria-hidden="true"></span>
+      <span><strong>Twitter Filter</strong> · Edge rejected <code>0.0.67</code> (0.0.66 still live)</span>
+    </div>
+    <div class="att-item">
+      <span class="v-dot" style="background: var(--status-overdue)" aria-hidden="true"></span>
+      <span><strong>Twitter Blocker</strong> · Edge review overdue past 10d threshold</span>
+    </div>
+  </div>
+
+  <div class="fleet-toolbar">
+    <div class="fleet-filters" role="group" aria-label="Filter extensions">
+      <button type="button" class="fleet-pill" data-fleet-filter="all" aria-pressed="true">
+        All <span class="pill-n tabular">{counts.all}</span>
+      </button>
+      <button type="button" class="fleet-pill" data-fleet-filter="action" aria-pressed="false">
+        Needs action <span class="pill-n tabular">{counts.action}</span>
+      </button>
+      <button type="button" class="fleet-pill" data-fleet-filter="in_flight" aria-pressed="false">
+        In review <span class="pill-n tabular">{counts.in_flight}</span>
+      </button>
+      <button type="button" class="fleet-pill" data-fleet-filter="ok" aria-pressed="false">
+        Up to date <span class="pill-n tabular">{counts.ok}</span>
+      </button>
+    </div>
+
+    <div class="fleet-right-controls">
+      <div class="fleet-legend" aria-hidden="true">
+        <span><i class="v-dot" style="background: var(--status-live)"></i> Live</span>
+        <span><i class="v-dot" style="background: var(--status-progress)"></i> Live → in review</span>
+        <span><i class="v-dot" style="background: var(--status-overdue)"></i> Overdue</span>
+        <span><i class="v-dot" style="background: var(--status-bad)"></i> Rejected</span>
+      </div>
+      <input
+        type="search"
+        id="fleet-search"
+        class="fleet-search"
+        placeholder="Filter extensions…"
+        aria-label="Filter extensions by name"
+      />
+    </div>
+  </div>
+
+  <div tabindex="0" role="region" aria-labelledby="fleet-caption" class="table-wrapper">
+    <table class="fleet-table">
+      <caption id="fleet-caption">Extension release status across Chrome, Firefox, Edge, Safari macOS, and Safari iOS</caption>
+      <thead>
+        <tr>
+          <th scope="col">Extension</th>
+          <th scope="col">Chrome</th>
+          <th scope="col">Firefox</th>
+          <th scope="col">Edge</th>
+          <th scope="col">Safari (macOS)</th>
+          <th scope="col">Safari (iOS)</th>
+        </tr>
+      </thead>
+      <tbody id="fleet-tbody">
+        {
+          ROWS.map((row, idx) => (
+            <tr
+              data-name={row.name}
+              data-health={row.health}
+              data-summary={row.summary}
+              data-updated={row.updated}
+              data-selected={idx === 0 ? 'true' : 'false'}
+              tabindex="0"
+            >
+              <th scope="row">{row.name}</th>
+              <td>
+                <span class={cellClass(row.chrome.tone)}>
+                  {row.chrome.tone !== 'none' && <i class="v-dot" aria-hidden="true" />}
+                  {row.chrome.text}
+                </span>
+              </td>
+              <td>
+                <span class={cellClass(row.firefox.tone)}>
+                  {row.firefox.tone !== 'none' && <i class="v-dot" aria-hidden="true" />}
+                  {row.firefox.text}
+                </span>
+              </td>
+              <td>
+                <span class={cellClass(row.edge.tone)}>
+                  {row.edge.tone !== 'none' && <i class="v-dot" aria-hidden="true" />}
+                  {row.edge.text}
+                </span>
+              </td>
+              <td>
+                <span class={cellClass(row.safariMac.tone)}>
+                  {row.safariMac.tone !== 'none' && <i class="v-dot" aria-hidden="true" />}
+                  {row.safariMac.text}
+                </span>
+              </td>
+              <td>
+                <span class={cellClass(row.safariIos.tone)}>
+                  {row.safariIos.tone !== 'none' && <i class="v-dot" aria-hidden="true" />}
+                  {row.safariIos.text}
+                </span>
+              </td>
+            </tr>
+          ))
+        }
+      </tbody>
+    </table>
+    <p class="fleet-empty" id="fleet-empty" hidden>No extensions match this filter.</p>
+  </div>
+
+  <div class="fleet-inspector" id="fleet-inspector">
+    <span>
+      <strong id="insp-name">{ROWS[0].name}</strong> — <span id="insp-text">{ROWS[0].summary}</span>
+    </span>
+    <span class="font-mono" id="insp-time" style="color: var(--status-live)">{ROWS[0].updated}</span>
+  </div>
+</div>
+
+<style>
+  .fleet-frame {
+    margin-top: 24px;
+  }
+  .attention-strip {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 20px;
+    padding: 10px 16px;
+    border-bottom: 1px solid var(--border);
+    background: color-mix(in oklch, var(--status-overdue-bg) 55%, var(--card));
+    font-size: 12.5px;
+    color: var(--muted-foreground);
+  }
+  .att-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+  }
+  .att-item strong {
+    color: var(--foreground);
+    font-weight: 600;
+  }
+  .fleet-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 12px 16px;
+    border-bottom: 1px solid var(--border);
+    background: var(--card);
+  }
+  .fleet-filters {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .fleet-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 11px;
+    border-radius: 999px;
+    font-size: 12.5px;
+    font-weight: 500;
+    color: var(--muted-foreground);
+    border: 1px solid var(--border);
+    background: var(--background);
+    cursor: pointer;
+    transition:
+      background-color 140ms ease,
+      color 140ms ease,
+      border-color 140ms ease;
+  }
+  .fleet-pill:hover {
+    color: var(--foreground);
+  }
+  .fleet-pill[aria-pressed='true'] {
+    background: var(--primary);
+    color: var(--primary-foreground);
+    border-color: var(--primary);
+  }
+  .pill-n {
+    opacity: 0.65;
+    font-family: var(--font-mono);
+    font-size: 11px;
+  }
+  .fleet-right-controls {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 12px;
+  }
+  .fleet-legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+    font-size: 11.5px;
+    color: var(--muted-foreground);
+  }
+  .fleet-legend span {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+  }
+  .fleet-search {
+    height: 32px;
+    width: 196px;
+    max-width: 100%;
+    padding: 0 10px;
+    border: 1px solid var(--border-strong);
+    border-radius: 7px;
+    background: var(--background);
+    color: var(--foreground);
+    font: inherit;
+    font-size: 12.5px;
+  }
+  .table-wrapper {
+    overflow: auto;
+    max-inline-size: 100%;
+    container-type: inline-size;
+  }
+  .fleet-table {
+    width: 100%;
+    border-collapse: separate;
+    border-spacing: 0;
+    font-size: 13px;
+    --label-2: 'Chrome';
+    --label-3: 'Firefox';
+    --label-4: 'Edge';
+    --label-5: 'Safari (macOS)';
+    --label-6: 'Safari (iOS)';
+  }
+  .fleet-table caption {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .fleet-table thead th {
+    position: sticky;
+    inset-block-start: 0;
+    z-index: 2;
+    background: var(--bg-subtle);
+    text-align: left;
+    padding: 10px 14px;
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--subtle-foreground);
+    border-bottom: 1px solid var(--border);
+    white-space: nowrap;
+  }
+  .fleet-table thead th:first-child {
+    padding-left: 18px;
+  }
+  .fleet-table tbody tr {
+    cursor: pointer;
+    background: var(--card);
+    transition: background-color 120ms ease;
+  }
+  .fleet-table tbody tr[data-health='action'] {
+    background: color-mix(in oklch, var(--status-overdue-bg) 35%, var(--card));
+  }
+  .fleet-table tbody tr:hover {
+    background: var(--bg-subtle);
+  }
+  .fleet-table tbody tr[data-selected='true'] {
+    background: var(--surface-2);
+  }
+  .fleet-table tbody th,
+  .fleet-table tbody td {
+    padding: 11px 14px;
+    border-bottom: 1px solid var(--border);
+    white-space: nowrap;
+    text-align: left;
+  }
+  .fleet-table tbody th {
+    position: sticky;
+    inset-inline-start: 0;
+    z-index: 1;
+    padding-left: 18px;
+    background: inherit;
+    font-weight: 500;
+    color: var(--foreground);
+  }
+  .fleet-table tbody tr:last-child th,
+  .fleet-table tbody tr:last-child td {
+    border-bottom: 0;
+  }
+  .fleet-empty {
+    margin: 0;
+    padding: 24px 16px;
+    text-align: center;
+    font-size: 13.5px;
+    color: var(--muted-foreground);
+  }
+  .fleet-inspector {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px 16px;
+    padding: 12px 18px;
+    border-top: 1px solid var(--border);
+    background: var(--bg-subtle);
+    font-size: 12.5px;
+    color: var(--muted-foreground);
+  }
+  .fleet-inspector strong {
+    color: var(--foreground);
+  }
+
+  @container (width < 680px) {
+    .fleet-table,
+    .fleet-table thead,
+    .fleet-table tbody,
+    .fleet-table tr,
+    .fleet-table th,
+    .fleet-table td {
+      display: block;
+    }
+    .fleet-table thead {
+      display: none;
+    }
+    .fleet-table tbody tr {
+      border-bottom: 1px solid var(--border-strong);
+      padding: 8px 0;
+    }
+    .fleet-table tbody th {
+      position: static;
+      padding: 6px 16px;
+      border-bottom: 0;
+      font-weight: 600;
+    }
+    .fleet-table tbody td {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 4px 16px;
+      border-bottom: 0;
+    }
+    .fleet-table td:nth-child(2)::before {
+      content: var(--label-2);
+      color: var(--subtle-foreground);
+      font-size: 12px;
+    }
+    .fleet-table td:nth-child(3)::before {
+      content: var(--label-3);
+      color: var(--subtle-foreground);
+      font-size: 12px;
+    }
+    .fleet-table td:nth-child(4)::before {
+      content: var(--label-4);
+      color: var(--subtle-foreground);
+      font-size: 12px;
+    }
+    .fleet-table td:nth-child(5)::before {
+      content: var(--label-5);
+      color: var(--subtle-foreground);
+      font-size: 12px;
+    }
+    .fleet-table td:nth-child(6)::before {
+      content: var(--label-6);
+      color: var(--subtle-foreground);
+      font-size: 12px;
+    }
+  }
+</style>
+
+<script>
+  const root = document.getElementById('fleet-matrix')
+  if (root) {
+    const filterBtns = Array.from(root.querySelectorAll<HTMLButtonElement>('[data-fleet-filter]'))
+    const searchInput = root.querySelector<HTMLInputElement>('#fleet-search')
+    const rows = Array.from(root.querySelectorAll<HTMLTableRowElement>('#fleet-tbody tr'))
+    const emptyEl = root.querySelector<HTMLElement>('#fleet-empty')
+    const inspName = root.querySelector<HTMLElement>('#insp-name')
+    const inspText = root.querySelector<HTMLElement>('#insp-text')
+    const inspTime = root.querySelector<HTMLElement>('#insp-time')
+
+    let activeFilter = 'all'
+
+    const selectRow = (tr: HTMLTableRowElement) => {
+      rows.forEach((r) => (r.dataset.selected = String(r === tr)))
+      if (inspName) inspName.textContent = tr.dataset.name ?? ''
+      if (inspText) inspText.textContent = tr.dataset.summary ?? ''
+      if (inspTime) inspTime.textContent = tr.dataset.updated ?? ''
+    }
+
+    const applyFilters = () => {
+      const q = (searchInput?.value ?? '').trim().toLowerCase()
+      let visible = 0
+      rows.forEach((tr) => {
+        const matchFilter = activeFilter === 'all' || tr.dataset.health === activeFilter
+        const matchQuery = !q || (tr.dataset.name ?? '').toLowerCase().includes(q)
+        const show = matchFilter && matchQuery
+        tr.hidden = !show
+        if (show) visible++
+      })
+      if (emptyEl) emptyEl.hidden = visible > 0
+    }
+
+    filterBtns.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        activeFilter = btn.dataset.fleetFilter ?? 'all'
+        filterBtns.forEach((b) => b.setAttribute('aria-pressed', String(b === btn)))
+        applyFilters()
+      })
+    })
+    searchInput?.addEventListener('input', applyFilters)
+
+    rows.forEach((tr) => {
+      tr.addEventListener('click', () => selectRow(tr))
+      tr.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault()
+          selectRow(tr)
+        }
+      })
+    })
+  }
+</script>

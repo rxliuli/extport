@@ -13,7 +13,10 @@ const { title, description, updated } = Astro.props
 <Layout title={`${title} — extport`} description={description}>
   <div class="mx-auto flex min-h-svh max-w-3xl flex-col px-6">
     <header class="flex items-center justify-between py-6">
-      <a href="/" class="text-lg font-bold tracking-tight">extport</a>
+      <a href="/" class="brand-link">
+        <img src="/favicon.png" alt="" class="brand-mark" width="24" height="24" />
+        <span>extport</span>
+      </a>
     </header>
     <main class="legal py-10">
       <h1>{title}</h1>

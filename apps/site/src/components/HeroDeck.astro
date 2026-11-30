@@ -1,0 +1,430 @@
+---
+import AnalyticsDiagram from './AnalyticsDiagram.astro'
+
+/**
+ * Interactive 3D fanned card stage in the hero.
+ * Card 0 mirrors the live dashboard's current 5-column matrix
+ * (Chrome, Firefox, Edge, Safari macOS, Safari iOS) and VersionSummary dot semantics.
+ */
+---
+
+<div class="deck-stage" id="deck-stage">
+  <div class="deck-cards">
+    <!-- Card 0: Fleet Matrix (updated 5-column current dashboard layout) -->
+    <article class="deck-card" data-card="0" data-slot="0" tabindex="0">
+      <div class="deck-head">
+        <strong>Extensions · Fleet status</strong>
+        <span>dash.extport.dev</span>
+      </div>
+      <div class="deck-body">
+        <table class="mini-matrix">
+          <thead>
+            <tr>
+              <th>Extension</th>
+              <th>Chrome</th>
+              <th>Firefox</th>
+              <th>Edge</th>
+              <th>Safari (macOS)</th>
+              <th>Safari (iOS)</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>Twitter Blocker</td>
+              <td><span class="v-sum v-progress"><i class="v-dot"></i>0.3.23 → 0.3.24</span></td>
+              <td><span class="v-sum v-live"><i class="v-dot"></i>0.3.24</span></td>
+              <td><span class="v-sum v-overdue"><i class="v-dot"></i>0.3.23 → 0.3.24</span></td>
+              <td><span class="v-sum v-live"><i class="v-dot"></i>0.3.24</span></td>
+              <td><span class="v-sum v-live"><i class="v-dot"></i>0.3.24</span></td>
+            </tr>
+            <tr>
+              <td>Imp Translate</td>
+              <td><span class="v-sum v-live"><i class="v-dot"></i>0.1.1</span></td>
+              <td><span class="v-sum v-live"><i class="v-dot"></i>0.1.1</span></td>
+              <td><span class="v-sum v-progress"><i class="v-dot"></i>0.1.0 → 0.1.1</span></td>
+              <td><span class="v-sum v-live"><i class="v-dot"></i>0.1.1</span></td>
+              <td><span class="v-sum v-live"><i class="v-dot"></i>0.1.1</span></td>
+            </tr>
+            <tr>
+              <td>Redirector</td>
+              <td><span class="v-sum v-live"><i class="v-dot"></i>0.17.8</span></td>
+              <td><span class="v-sum v-live"><i class="v-dot"></i>0.17.8</span></td>
+              <td><span class="v-sum v-live"><i class="v-dot"></i>0.17.8</span></td>
+              <td><span class="v-sum v-live"><i class="v-dot"></i>0.17.8</span></td>
+              <td><span class="v-sum v-live"><i class="v-dot"></i>0.17.8</span></td>
+            </tr>
+            <tr>
+              <td>Gmail Notifier</td>
+              <td><span class="v-sum v-live"><i class="v-dot"></i>0.5.4</span></td>
+              <td><span class="v-sum v-live"><i class="v-dot"></i>0.5.4</span></td>
+              <td><span class="v-sum v-live"><i class="v-dot"></i>0.5.4</span></td>
+              <td><span class="v-sum v-live"><i class="v-dot"></i>0.5.4</span></td>
+              <td><span class="v-dash">—</span></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </article>
+
+    <!-- Card 1: Analytics -->
+    <article class="deck-card" data-card="1" data-slot="1" tabindex="0">
+      <div class="deck-head">
+        <strong>Analytics · Combined across 4 stores</strong>
+        <span>1 anonymous ping / day</span>
+      </div>
+      <div class="deck-body">
+        <div class="deck-stats">
+          <div class="deck-stat">
+            <div class="deck-stat-k">Weekly actives</div>
+            <div class="deck-stat-v font-mono tabular">3,418</div>
+          </div>
+          <div class="deck-stat">
+            <div class="deck-stat-k">Latest v1.1.1 share</div>
+            <div class="deck-stat-v font-mono tabular" style="color: var(--status-live)">74.2%</div>
+          </div>
+          <div class="deck-stat">
+            <div class="deck-stat-k">Stores tracked</div>
+            <div class="deck-stat-v font-mono tabular">4 / 4</div>
+          </div>
+        </div>
+        <AnalyticsDiagram compact />
+      </div>
+    </article>
+
+    <!-- Card 2: Monetization -->
+    <article class="deck-card" data-card="2" data-slot="2" tabindex="0">
+      <div class="deck-head">
+        <strong>Monetization · Stripe Connect</strong>
+        <span>Licensing + Subscriptions</span>
+      </div>
+      <div class="deck-body deck-bill-grid">
+        <div class="deck-bill-card">
+          <div class="deck-bill-tag">ZERO BACKEND</div>
+          <h4>Activation Keys</h4>
+          <p>
+            Fulfilled from your Stripe Payment Links, verified via <code>@extport/sdk</code>, auto-revoked on refund.
+          </p>
+          <div class="deck-bill-pill font-mono" style="color: var(--status-live)">✓ EXTP-8K2M-4V9Q · 2/3 seats</div>
+        </div>
+        <div class="deck-bill-card">
+          <div class="deck-bill-tag">ACCOUNT-BASED</div>
+          <h4>Subscriptions</h4>
+          <p>Monthly &amp; yearly Stripe Connect plans, server-side entitlements, and a native Buyer Portal.</p>
+          <div class="deck-bill-pill font-mono">Pro Yearly · active · portal ↗</div>
+        </div>
+      </div>
+    </article>
+
+    <!-- Card 3: Port to Safari -->
+    <article class="deck-card" data-card="3" data-slot="-1" tabindex="0">
+      <div class="deck-head">
+        <strong>CLI · Port Chrome MV3 to Safari</strong>
+        <span>no login required</span>
+      </div>
+      <div class="deck-body">
+        <pre class="deck-term"><code><span class="dim">$</span> extport port safari https://chromewebstore.google.com/detail/...
+<span class="dim">→</span> Downloading CRX &amp; normalizing manifest.json
+<span class="dim">→</span> Injecting Safari runtime shim &amp; popup viewport fix
+<span class="dim">→</span> Generating Xcode project (macOS + iOS targets)
+<span class="ok">✓</span> Signed with your local Apple ID · Ready in Safari</code></pre>
+      </div>
+    </article>
+  </div>
+
+  <div class="deck-controls">
+    <div class="deck-pills" role="group" aria-label="Switch preview card">
+      <button type="button" class="deck-pill" data-deck-pick="0" aria-pressed="true">Fleet matrix</button>
+      <button type="button" class="deck-pill" data-deck-pick="1" aria-pressed="false">Analytics</button>
+      <button type="button" class="deck-pill" data-deck-pick="2" aria-pressed="false">Stripe billing</button>
+      <button type="button" class="deck-pill" data-deck-pick="3" aria-pressed="false">Port to Safari</button>
+    </div>
+    <div class="deck-caption" id="deck-caption">Live &amp; in-review status across Chrome, Firefox, Edge, Safari</div>
+  </div>
+</div>
+
+<style>
+  .deck-stage {
+    width: 100%;
+    max-width: 1060px;
+    margin: 44px auto 0;
+  }
+  .deck-cards {
+    position: relative;
+    height: 378px;
+    perspective: 1400px;
+  }
+  .deck-card {
+    position: absolute;
+    top: 12px;
+    left: 50%;
+    width: min(680px, calc(100vw - 36px));
+    height: 336px;
+    transform: translateX(-50%);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    background: var(--card);
+    box-shadow: var(--shadow-card);
+    text-align: left;
+    overflow: hidden;
+    cursor: pointer;
+    transform-origin: center 135%;
+    transition:
+      transform 360ms var(--ease),
+      opacity 260ms ease,
+      border-color 220ms ease,
+      box-shadow 260ms ease;
+  }
+  .deck-card[data-slot='0'] {
+    z-index: 4;
+    transform: translateX(-50%) translateY(0) scale(1) rotate(0deg);
+    border-color: var(--border-strong);
+    box-shadow: var(--shadow-card-front);
+    opacity: 1;
+    cursor: default;
+  }
+  .deck-card[data-slot='-1'] {
+    z-index: 3;
+    transform: translateX(calc(-50% - 265px)) translateY(28px) scale(0.89) rotate(-5.5deg);
+    opacity: 0.72;
+  }
+  .deck-card[data-slot='1'] {
+    z-index: 3;
+    transform: translateX(calc(-50% + 265px)) translateY(28px) scale(0.89) rotate(5.5deg);
+    opacity: 0.72;
+  }
+  .deck-card[data-slot='2'] {
+    z-index: 2;
+    transform: translateX(calc(-50% + 420px)) translateY(58px) scale(0.8) rotate(9.5deg);
+    opacity: 0.4;
+  }
+  .deck-card[data-slot='-1']:hover,
+  .deck-card[data-slot='1']:hover {
+    opacity: 0.94;
+    border-color: var(--border-strong);
+  }
+  .deck-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 13px 18px;
+    border-bottom: 1px solid var(--border);
+    background: var(--bg-subtle);
+    font-size: 12.5px;
+  }
+  .deck-head strong {
+    font-weight: 600;
+    color: var(--foreground);
+  }
+  .deck-head span {
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    color: var(--subtle-foreground);
+  }
+  .deck-body {
+    padding: 16px 18px;
+    overflow-x: auto;
+  }
+  .mini-matrix {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 12px;
+  }
+  .mini-matrix th {
+    text-align: left;
+    padding: 0 5px 10px;
+    font-weight: 500;
+    font-size: 11px;
+    color: var(--subtle-foreground);
+    border-bottom: 1px solid var(--border);
+    white-space: nowrap;
+  }
+  .mini-matrix td {
+    padding: 11px 5px;
+    border-bottom: 1px solid var(--border);
+    white-space: nowrap;
+  }
+  .mini-matrix tr:last-child td {
+    border-bottom: 0;
+  }
+  .mini-matrix td:first-child {
+    font-weight: 500;
+    color: var(--foreground);
+  }
+  .mini-matrix .v-sum {
+    font-size: 11px;
+  }
+  .deck-stats {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 10px;
+    margin-bottom: 10px;
+  }
+  .deck-stat {
+    padding: 9px 12px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: var(--bg-subtle);
+  }
+  .deck-stat-k {
+    font-size: 11px;
+    color: var(--subtle-foreground);
+  }
+  .deck-stat-v {
+    font-size: 17px;
+    font-weight: 600;
+    margin-top: 2px;
+  }
+  .deck-bill-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+  }
+  .deck-bill-card {
+    padding: 15px;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: var(--background);
+    display: flex;
+    flex-direction: column;
+  }
+  .deck-bill-tag {
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    color: var(--subtle-foreground);
+  }
+  .deck-bill-card h4 {
+    margin: 5px 0 6px;
+    font-size: 14.5px;
+    font-weight: 600;
+  }
+  .deck-bill-card p {
+    margin: 0 0 12px;
+    font-size: 12.5px;
+    color: var(--muted-foreground);
+    flex: 1;
+  }
+  .deck-bill-pill {
+    font-size: 11.5px;
+    padding: 8px 10px;
+    border-radius: 6px;
+    background: var(--surface-2);
+  }
+  .deck-term {
+    margin: 0;
+    padding: 16px;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: var(--background);
+    font-size: 12px;
+    line-height: 1.75;
+    overflow-x: auto;
+  }
+  .deck-term .dim {
+    color: var(--subtle-foreground);
+  }
+  .deck-term .ok {
+    color: var(--status-live);
+  }
+  .deck-controls {
+    margin-top: 8px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 10px 14px;
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    background: var(--card);
+  }
+  .deck-pills {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .deck-pill {
+    padding: 6px 11px;
+    border-radius: 7px;
+    font-size: 12.5px;
+    font-weight: 500;
+    color: var(--muted-foreground);
+    border: 1px solid transparent;
+    cursor: pointer;
+    transition:
+      background-color 140ms ease,
+      color 140ms ease,
+      border-color 140ms ease;
+  }
+  .deck-pill:hover {
+    color: var(--foreground);
+    background: var(--surface-2);
+  }
+  .deck-pill[aria-pressed='true'] {
+    color: var(--foreground);
+    background: var(--surface-2);
+    border-color: var(--border-strong);
+  }
+  .deck-caption {
+    font-family: var(--font-mono);
+    font-size: 12px;
+    color: var(--muted-foreground);
+  }
+
+  @media (max-width: 960px) {
+    .deck-card[data-slot='-1'],
+    .deck-card[data-slot='1'],
+    .deck-card[data-slot='2'] {
+      opacity: 0;
+      pointer-events: none;
+      transform: translateX(-50%) scale(0.95);
+    }
+  }
+  @media (max-width: 560px) {
+    .deck-cards {
+      height: 360px;
+    }
+    .deck-bill-grid {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+</style>
+
+<script>
+  const cards = Array.from(document.querySelectorAll<HTMLElement>('#deck-stage .deck-card'))
+  const pills = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-deck-pick]'))
+  const caption = document.getElementById('deck-caption')
+  const captions = [
+    'Live & in-review status across Chrome, Firefox, Edge, Safari',
+    '1 anonymous ping/day · combined weekly actives & version adoption',
+    'Zero-backend license keys or Stripe Connect recurring plans',
+    'Convert any Chrome MV3 extension to Safari locally with no login',
+  ]
+  let activeIdx = 0
+
+  const layoutDeck = (idx: number) => {
+    activeIdx = ((idx % cards.length) + cards.length) % cards.length
+    cards.forEach((c, i) => {
+      const rel = (i - activeIdx + cards.length) % cards.length
+      const slot = rel === 0 ? 0 : rel === 1 ? 1 : rel === 2 ? 2 : -1
+      c.dataset.slot = String(slot)
+    })
+    pills.forEach((p) => {
+      p.setAttribute('aria-pressed', String(Number(p.dataset.deckPick) === activeIdx))
+    })
+    if (caption) caption.textContent = captions[activeIdx]
+  }
+
+  cards.forEach((c, i) => {
+    c.addEventListener('click', () => layoutDeck(i))
+    c.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault()
+        layoutDeck(i)
+      }
+    })
+  })
+  pills.forEach((p) => p.addEventListener('click', () => layoutDeck(Number(p.dataset.deckPick))))
+  document.getElementById('emblem-btn')?.addEventListener('click', () => layoutDeck(activeIdx + 1))
+  layoutDeck(0)
+</script>
