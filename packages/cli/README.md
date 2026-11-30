@@ -4,13 +4,13 @@ Command-line client for [extport](https://extport.dev) — scaffold a WXT browse
 
 ## Install
 
-### Standalone macOS installer (no Node.js required)
+### Standalone installer for macOS & Linux (no Node.js required)
 
 ```sh
 curl -fsSL https://extport.dev/install.sh | sh
 ```
 
-Bundles a private Node.js runtime under `~/.extport` without touching your system Node or requiring Homebrew / `nvm`. Upgrade anytime with `extport upgrade`.
+Bundles a private Node.js runtime under `~/.extport` without touching your system Node or requiring Homebrew / `nvm`. Supports macOS (`arm64` / `x64`) and glibc-based Linux (`x64` / `arm64`). Upgrade anytime with `extport upgrade`.
 
 ### With Node.js 20.12+
 
@@ -30,7 +30,7 @@ No global install needed — `npx @extport/cli` (or `pnpm dlx @extport/cli`) run
 | `extport safari-build`                | Build, sign, and upload the Safari/Xcode target to App Store Connect (runs on your machine or CI — your Apple credentials never touch extport)                                   |
 | `extport port safari <source>`        | Convert any MV3 Chrome extension (CWS URL/ID, `.crx`, `.zip`, or folder), sign with an optional local Keychain certificate, and install locally on macOS or iOS                  |
 | `extport port firefox <source>`       | Convert any MV3 Chrome extension (CWS URL/ID, `.crx`, `.zip`, or folder) into a Firefox MV3 `.xpi` (or unpacked directory), and optionally launch it live in Firefox via `--run` |
-| `extport upgrade`                     | Upgrade standalone macOS installs to the latest `@extport/cli` version (or print the right upgrade command for package-manager installs)                                         |
+| `extport upgrade`                     | Upgrade standalone macOS / Linux installs to the latest `@extport/cli` version (or print the right upgrade command for package-manager installs)                                 |
 | `extport completion [shell]`          | Print a Tab-completion script for `bash`, `zsh`, or `fish`                                                                                                                       |
 
 ```sh

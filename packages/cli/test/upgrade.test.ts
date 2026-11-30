@@ -68,6 +68,7 @@ describe('formatExternalUpgradeMessage', () => {
       'pnpm add -g @extport/cli@latest',
     )
     expect(formatExternalUpgradeMessage({ kind: 'unknown' })).toContain('https://extport.dev/install.sh')
+    expect(formatExternalUpgradeMessage({ kind: 'unknown' })).not.toContain('macOS')
   })
 })
 

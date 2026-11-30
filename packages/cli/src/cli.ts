@@ -765,7 +765,7 @@ const main = defineCommand({
     upgrade: defineCommand({
       meta: {
         name: 'upgrade',
-        description: 'Upgrade standalone macOS installs to the latest @extport/cli version',
+        description: 'Upgrade standalone installs (macOS / Linux) to the latest @extport/cli version',
       },
       args: {
         force: {

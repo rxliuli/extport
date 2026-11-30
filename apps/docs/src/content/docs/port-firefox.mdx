@@ -12,14 +12,14 @@ Everything runs **100% locally** on macOS, Linux, and Windows — no extport log
 ## Quick start
 
 <Tabs>
-  <TabItem label="macOS Installer (No Node.js required)">
-    Install `extport` once on macOS (bundles its own private Node.js runtime under `~/.extport`):
+  <TabItem label="macOS / Linux Installer (No Node.js required)">
+    Install `extport` once on macOS or Linux (bundles its own private Node.js runtime under `~/.extport`, requires glibc 2.28+ on Linux):
 
     ```sh
     curl -fsSL https://extport.dev/install.sh | sh
     ```
 
-    Open a new terminal tab (`⌘T`) — or run `exec zsh` — then paste any Chrome Web Store URL (or 32-char extension ID) to write `./<slug>-firefox.xpi`:
+    Open a new terminal (or reload your shell if prompted), then paste any Chrome Web Store URL (or 32-char extension ID) to write `./<slug>-firefox.xpi`:
 
     ```sh
     extport port firefox https://chromewebstore.google.com/detail/dark-reader/eimadpbcbfnmbkopoojfekhnkhdbieeh
@@ -41,6 +41,12 @@ Everything runs **100% locally** on macOS, Linux, and Windows — no extport log
 
     ```sh
     extport port firefox --unpacked --output ./out/dark-reader https://chromewebstore.google.com/detail/dark-reader/eimadpbcbfnmbkopoojfekhnkhdbieeh
+    ```
+
+    Update `extport` anytime with:
+
+    ```sh
+    extport upgrade
     ```
 
   </TabItem>

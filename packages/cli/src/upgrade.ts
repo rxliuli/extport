@@ -146,7 +146,7 @@ export function formatExternalUpgradeMessage(source: InstallSource): string {
       return `extport was installed via ${source.kind}. To upgrade, run:\n  ${source.upgradeCommand}`
     default:
       return (
-        'Self-upgrade is only supported for standalone macOS installs (https://extport.dev/install.sh).\n' +
+        'Self-upgrade is only supported for standalone installs (https://extport.dev/install.sh).\n' +
         'Upgrade using the package manager you installed @extport/cli with, or run:\n' +
         '  npx @extport/cli@latest'
       )
