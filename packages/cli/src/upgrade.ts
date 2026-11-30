@@ -5,6 +5,7 @@ import type { Exec } from './exec'
 
 export const DEFAULT_NPM_REGISTRY = 'https://registry.npmjs.org'
 export const DEFAULT_INSTALL_SCRIPT_URL = 'https://extport.dev/install.sh'
+export const DEFAULT_WINDOWS_INSTALL_SCRIPT_URL = 'https://extport.dev/install.ps1'
 
 export type InstallSourceKind = 'installer' | 'npx' | 'pnpx' | 'bunx' | 'pnpm' | 'bun' | 'yarn' | 'npm' | 'unknown'
 
@@ -146,7 +147,7 @@ export function formatExternalUpgradeMessage(source: InstallSource): string {
       return `extport was installed via ${source.kind}. To upgrade, run:\n  ${source.upgradeCommand}`
     default:
       return (
-        'Self-upgrade is only supported for standalone installs (https://extport.dev/install.sh).\n' +
+        'Self-upgrade is only supported for standalone installs (https://extport.dev/install.sh or https://extport.dev/install.ps1).\n' +
         'Upgrade using the package manager you installed @extport/cli with, or run:\n' +
         '  npx @extport/cli@latest'
       )
@@ -162,6 +163,7 @@ export interface RunUpgradeDeps {
   exec: Exec
   fetch?: typeof globalThis.fetch
   env?: Record<string, string | undefined>
+  platform?: NodeJS.Platform
   scriptPath?: string
   registryUrl?: string
   installScriptUrl?: string
@@ -178,9 +180,12 @@ export interface UpgradeResult {
 export async function runUpgrade(options: UpgradeOptions, deps: RunUpgradeDeps): Promise<UpgradeResult> {
   const fetchImpl = deps.fetch ?? globalThis.fetch
   const env = deps.env ?? process.env
+  const platform = deps.platform ?? process.platform
+  const isWindows = platform === 'win32'
   const log = deps.log ?? console.log
   const registryUrl = deps.registryUrl ?? env.EXTPORT_NPM_REGISTRY ?? DEFAULT_NPM_REGISTRY
-  const installScriptUrl = deps.installScriptUrl ?? env.EXTPORT_INSTALL_SCRIPT_URL ?? DEFAULT_INSTALL_SCRIPT_URL
+  const defaultInstallScriptUrl = isWindows ? DEFAULT_WINDOWS_INSTALL_SCRIPT_URL : DEFAULT_INSTALL_SCRIPT_URL
+  const installScriptUrl = deps.installScriptUrl ?? env.EXTPORT_INSTALL_SCRIPT_URL ?? defaultInstallScriptUrl
 
   const source = detectInstallSource({ env, scriptPath: deps.scriptPath ?? process.argv[1] })
   const latestVersion = await fetchLatestCliVersion(registryUrl, fetchImpl)
@@ -229,21 +234,35 @@ export async function runUpgrade(options: UpgradeOptions, deps: RunUpgradeDeps):
     throw new Error(`installer download failed with HTTP ${scriptRes.status} (${installScriptUrl})`)
   }
   const scriptText = await scriptRes.text()
-  if (!scriptText.startsWith('#!/bin/sh')) {
+  const cleanScriptText = scriptText.replace(/^\uFEFF/, '')
+  if (isWindows) {
+    if (!cleanScriptText.startsWith('# Standalone Windows installer for @extport/cli')) {
+      throw new Error(`unexpected installer response from ${installScriptUrl} (expected a PowerShell installer script)`)
+    }
+  } else if (!cleanScriptText.startsWith('#!/bin/sh')) {
     throw new Error(`unexpected installer response from ${installScriptUrl} (expected a #!/bin/sh script)`)
   }
 
   const workDir = await mkdtemp(path.join(tmpdir(), 'extport-upgrade-'))
   try {
-    const scriptFile = path.join(workDir, 'install.sh')
-    await writeFile(scriptFile, scriptText, 'utf8')
-    await chmod(scriptFile, 0o700)
-
     const childEnv: NodeJS.ProcessEnv = {
       ...env,
       EXTPORT_UPGRADE: '1',
     }
-    const res = await deps.exec('/bin/sh', [scriptFile], { stream: true, env: childEnv })
+    let res
+    if (isWindows) {
+      const scriptFile = path.join(workDir, 'install.ps1')
+      await writeFile(scriptFile, cleanScriptText, 'utf8')
+      res = await deps.exec('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', scriptFile], {
+        stream: true,
+        env: childEnv,
+      })
+    } else {
+      const scriptFile = path.join(workDir, 'install.sh')
+      await writeFile(scriptFile, cleanScriptText, 'utf8')
+      await chmod(scriptFile, 0o700)
+      res = await deps.exec('/bin/sh', [scriptFile], { stream: true, env: childEnv })
+    }
     if (res.status !== 0) {
       throw new Error(`installer exited with code ${res.status}`)
     }

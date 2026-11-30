@@ -68,6 +68,7 @@ describe('formatExternalUpgradeMessage', () => {
       'pnpm add -g @extport/cli@latest',
     )
     expect(formatExternalUpgradeMessage({ kind: 'unknown' })).toContain('https://extport.dev/install.sh')
+    expect(formatExternalUpgradeMessage({ kind: 'unknown' })).toContain('https://extport.dev/install.ps1')
     expect(formatExternalUpgradeMessage({ kind: 'unknown' })).not.toContain('macOS')
   })
 })
@@ -148,6 +149,7 @@ describe('runUpgrade', () => {
           capturedUpgradeEnv = opts?.env?.EXTPORT_UPGRADE ?? ''
           return { stdout: 'upgraded\n', stderr: '', status: 0 }
         },
+        platform: 'linux',
         env: { EXTPORT_INSTALL_METHOD: 'installer', EXTPORT_HOME: '/tmp/custom-extport' },
         fetch: mockFetch({
           'https://registry.npmjs.org/@extport/cli/latest': { body: JSON.stringify({ version: '0.0.14' }) },
@@ -164,6 +166,43 @@ describe('runUpgrade', () => {
     expect(logs.join('\n')).toContain('Upgrading extport v0.0.13 → v0.0.14')
   })
 
+  it('fetches install.ps1 and executes it with powershell.exe on Windows', async () => {
+    const logs: string[] = []
+    let capturedCmd = ''
+    let capturedArgs: string[] = []
+    let capturedScript = ''
+    let capturedUpgradeEnv = ''
+    const fakePs1 = '# Standalone Windows installer for @extport/cli (https://extport.dev)\nWrite-Host upgraded\n'
+
+    const res = await runUpgrade(
+      { currentVersion: '0.0.14' },
+      {
+        exec: async (cmd, args, opts) => {
+          capturedCmd = cmd
+          capturedArgs = args
+          capturedScript = await readFile(args[args.length - 1]!, 'utf8')
+          capturedUpgradeEnv = opts?.env?.EXTPORT_UPGRADE ?? ''
+          return { stdout: 'upgraded\n', stderr: '', status: 0 }
+        },
+        platform: 'win32',
+        env: { EXTPORT_INSTALL_METHOD: 'installer', EXTPORT_HOME: 'C:\\Users\\alice\\.extport' },
+        fetch: mockFetch({
+          'https://registry.npmjs.org/@extport/cli/latest': { body: JSON.stringify({ version: '0.0.15' }) },
+          'https://extport.dev/install.ps1': { body: fakePs1 },
+        }),
+        log: (m) => logs.push(m),
+      },
+    )
+
+    expect(res.status).toBe('upgraded')
+    expect(capturedCmd).toBe('powershell.exe')
+    expect(capturedArgs.slice(0, 4)).toEqual(['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File'])
+    expect(capturedArgs[4]).toMatch(/install\.ps1$/)
+    expect(capturedScript).toBe(fakePs1)
+    expect(capturedUpgradeEnv).toBe('1')
+    expect(logs.join('\n')).toContain('Upgrading extport v0.0.14 → v0.0.15')
+  })
+
   it('reinstalls when --force is passed even if already on the latest version', async () => {
     let execCount = 0
     const res = await runUpgrade(
@@ -173,6 +212,7 @@ describe('runUpgrade', () => {
           execCount++
           return { stdout: '', stderr: '', status: 0 }
         },
+        platform: 'darwin',
         env: { EXTPORT_INSTALL_METHOD: 'installer' },
         fetch: mockFetch({
           'https://registry.npmjs.org/@extport/cli/latest': { body: JSON.stringify({ version: '0.0.13' }) },
@@ -192,6 +232,7 @@ describe('runUpgrade', () => {
         { currentVersion: '0.0.13' },
         {
           exec: noopExec,
+          platform: 'darwin',
           env: { EXTPORT_INSTALL_METHOD: 'installer' },
           fetch: mockFetch({
             'https://registry.npmjs.org/@extport/cli/latest': { body: JSON.stringify({ version: '0.0.14' }) },
@@ -201,5 +242,23 @@ describe('runUpgrade', () => {
         },
       ),
     ).rejects.toThrow(/expected a #!\/bin\/sh script/)
+  })
+
+  it('refuses to execute unexpected responses from the Windows installer URL', async () => {
+    await expect(
+      runUpgrade(
+        { currentVersion: '0.0.14' },
+        {
+          exec: noopExec,
+          platform: 'win32',
+          env: { EXTPORT_INSTALL_METHOD: 'installer' },
+          fetch: mockFetch({
+            'https://registry.npmjs.org/@extport/cli/latest': { body: JSON.stringify({ version: '0.0.15' }) },
+            'https://extport.dev/install.ps1': { body: '<html>404</html>' },
+          }),
+          log: () => {},
+        },
+      ),
+    ).rejects.toThrow(/expected a PowerShell installer script/)
   })
 })
