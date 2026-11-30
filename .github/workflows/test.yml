@@ -58,6 +58,48 @@ jobs:
       - run: pnpm --filter @extport/dashboard exec playwright install --with-deps chromium
       - run: pnpm test:e2e
 
+  installer-macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Verify install.sh end-to-end on macOS
+        shell: bash
+        run: |
+          set -euo pipefail
+          sh -n apps/site/public/install.sh
+          WORK="$(mktemp -d)"
+          HOME_DIR="$WORK/home"
+          LINK_DIR="$WORK/bin"
+          mkdir -p "$HOME_DIR" "$LINK_DIR" "$WORK/fixture-ext"
+          cat > "$WORK/fixture-ext/manifest.json" <<'EOF'
+          {
+            "manifest_version": 3,
+            "name": "CI macOS Fixture",
+            "version": "1.0.0",
+            "background": { "service_worker": "bg.js" }
+          }
+          EOF
+          echo 'console.log("ok");' > "$WORK/fixture-ext/bg.js"
+
+          OUT="$(HOME="$HOME_DIR" SHELL="/bin/zsh" PATH="/usr/bin:/bin" EXTPORT_LINK_DIR="$LINK_DIR" /bin/sh apps/site/public/install.sh)"
+          echo "$OUT"
+          echo "$OUT" | grep -Fq "darwin-arm64"
+          echo "$OUT" | grep -Fq "Cmd+T"
+          echo "$OUT" | grep -Fq "extport port safari"
+          test -L "$LINK_DIR/extport"
+          grep -Fq '$HOME/.extport/bin' "$HOME_DIR/.zshrc"
+
+          HOME="$HOME_DIR" PATH="$LINK_DIR:/usr/bin:/bin" extport --version
+          HOME="$HOME_DIR" PATH="$LINK_DIR:/usr/bin:/bin" extport port firefox "$WORK/fixture-ext" --output "$WORK/out.xpi"
+          test -s "$WORK/out.xpi"
+
+          # Verify idempotent reinstall reuses bundled Node and does not duplicate ~/.zshrc
+          OUT2="$(HOME="$HOME_DIR" SHELL="/bin/zsh" PATH="$LINK_DIR:/usr/bin:/bin" EXTPORT_LINK_DIR="$LINK_DIR" /bin/sh apps/site/public/install.sh)"
+          echo "$OUT2"
+          echo "$OUT2" | grep -Fq "Using bundled Node.js"
+          echo "$OUT2" | grep -Fq "is up to date"
+          test "$(grep -c '# extport' "$HOME_DIR/.zshrc")" = "1"
+
   installer-linux:
     runs-on: ubuntu-latest
     steps:
