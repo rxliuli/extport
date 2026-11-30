@@ -84,10 +84,15 @@ jobs:
           OUT="$(HOME="$HOME_DIR" SHELL="/bin/zsh" PATH="/usr/bin:/bin" EXTPORT_LINK_DIR="$LINK_DIR" /bin/sh apps/site/public/install.sh)"
           echo "$OUT"
           echo "$OUT" | grep -Fq "darwin-arm64"
-          echo "$OUT" | grep -Fq "Cmd+T"
+          echo "$OUT" | grep -Fq '. "$HOME/.extport/env"'
           echo "$OUT" | grep -Fq "extport port safari"
           test -L "$LINK_DIR/extport"
-          grep -Fq '$HOME/.extport/bin' "$HOME_DIR/.zshrc"
+          test -f "$HOME_DIR/.extport/env"
+          test -f "$HOME_DIR/.extport/env.fish"
+          grep -Fq '. "$HOME/.extport/env"' "$HOME_DIR/.zshrc"
+
+          # Verify dot-sourcing ~/.extport/env works immediately in a clean PATH
+          HOME="$HOME_DIR" PATH="/usr/bin:/bin" /bin/sh -eu -c '. "$HOME/.extport/env" && extport --version'
 
           HOME="$HOME_DIR" PATH="$LINK_DIR:/usr/bin:/bin" extport --version
           HOME="$HOME_DIR" PATH="$LINK_DIR:/usr/bin:/bin" extport port firefox "$WORK/fixture-ext" --output "$WORK/out.xpi"
@@ -126,6 +131,11 @@ jobs:
           echo "$OUT"
           echo "$OUT" | grep -Fq "extport port firefox"
           test -L "$HOME_DIR/.local/bin/extport"
+          test -f "$HOME_DIR/.extport/env"
+          test -f "$HOME_DIR/.extport/env.fish"
+
+          # Verify dot-sourcing ~/.extport/env works immediately in a clean PATH
+          HOME="$HOME_DIR" PATH="/usr/bin:/bin" /bin/sh -eu -c '. "$HOME/.extport/env" && extport --version'
 
           HOME="$HOME_DIR" PATH="$HOME_DIR/.local/bin:/usr/bin:/bin" extport --version
           HOME="$HOME_DIR" PATH="$HOME_DIR/.local/bin:/usr/bin:/bin" extport port firefox "$WORK/fixture-ext" --output "$WORK/out.xpi"
@@ -183,6 +193,19 @@ jobs:
           }
           if (-not (Test-Path -LiteralPath (Join-Path $installHome "bin\extport"))) {
             throw "POSIX extport wrapper for Git Bash was not created"
+          }
+          $envPs1 = Join-Path $installHome "env.ps1"
+          if (-not (Test-Path -LiteralPath $envPs1)) {
+            throw "env.ps1 was not created"
+          }
+          if (-not (Test-Path -LiteralPath (Join-Path $installHome "env"))) {
+            throw "POSIX env file for Git Bash was not created"
+          }
+
+          # Verify dot-sourcing env.ps1 activates extport in a fresh shell without extport on PATH
+          $dotOut = & powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "`$env:Path = 'C:\Windows\System32;C:\Windows'; . '$envPs1'; . '$envPs1'; extport --version"
+          if ($LASTEXITCODE -ne 0 -or -not ($dotOut | Out-String).Trim()) {
+            throw "Dot-sourcing env.ps1 failed to activate extport"
           }
 
           # Must work immediately in this same PowerShell session
@@ -253,8 +276,11 @@ jobs:
           $env:LOCAL_TGZ = $localTgz
           & $nodeExe $serverFile
           if ($LASTEXITCODE -ne 0) { throw "Windows extport upgrade --force E2E failed" }
-      - name: Verify Git Bash wrapper works on Windows
+      - name: Verify Git Bash wrapper and env script work on Windows
         shell: bash
         run: |
           set -euo pipefail
-          "$RUNNER_TEMP/extport-win-e2e/.extport/bin/extport" --version
+          EXTPORT_HOME="$RUNNER_TEMP/extport-win-e2e/.extport"
+          export EXTPORT_HOME
+          . "$EXTPORT_HOME/env"
+          extport --version

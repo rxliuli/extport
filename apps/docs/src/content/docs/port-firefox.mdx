@@ -12,14 +12,22 @@ Everything runs **100% locally** on macOS, Linux, and Windows — no extport log
 ## Quick start
 
 <Tabs>
-  <TabItem label="macOS / Linux Installer (No Node.js required)">
-    Install `extport` once on macOS or Linux (bundles its own private Node.js runtime under `~/.extport`, requires glibc 2.28+ on Linux):
+  <TabItem label="Standalone Installer (No Node.js required)">
+    Install `extport` once (bundles its own private Node.js runtime under `~/.extport` or `%USERPROFILE%\.extport`, requires glibc 2.28+ on Linux):
+
+    **macOS / Linux**
 
     ```sh
     curl -fsSL https://extport.dev/install.sh | sh
     ```
 
-    Open a new terminal (or reload your shell if prompted), then paste any Chrome Web Store URL (or 32-char extension ID) to write `./<slug>-firefox.xpi`:
+    **Windows (PowerShell)**
+
+    ```powershell
+    irm https://extport.dev/install.ps1 | iex
+    ```
+
+    After installation, run `. "$HOME/.extport/env"` on macOS/Linux (PowerShell updates `PATH` automatically — or run `. "$env:USERPROFILE\.extport\env.ps1"` in another shell), then paste any Chrome Web Store URL (or 32-char extension ID) to write `./<slug>-firefox.xpi`:
 
     ```sh
     extport port firefox https://chromewebstore.google.com/detail/dark-reader/eimadpbcbfnmbkopoojfekhnkhdbieeh
@@ -50,39 +58,7 @@ Everything runs **100% locally** on macOS, Linux, and Windows — no extport log
     ```
 
   </TabItem>
-  <TabItem label="Windows Installer (No Node.js required)">
-    Install `extport` once in PowerShell (bundles its own private Node.js runtime under `%USERPROFILE%\.extport` — no Node.js install required):
-
-    ```powershell
-    irm https://extport.dev/install.ps1 | iex
-    ```
-
-    Then paste any Chrome Web Store URL (or 32-char extension ID) in the same PowerShell window to write `.\<slug>-firefox.xpi`:
-
-    ```powershell
-    extport port firefox https://chromewebstore.google.com/detail/dark-reader/eimadpbcbfnmbkopoojfekhnkhdbieeh
-    ```
-
-    Convert and launch Firefox immediately with the extension loaded (temporary add-on via RDP):
-
-    ```powershell
-    extport port firefox --run https://chromewebstore.google.com/detail/ublock-origin-lite/ddkjiahejlhfcafbddmgiahcphecmpfh
-    ```
-
-    Target a specific Firefox channel or browser binary:
-
-    ```powershell
-    extport port firefox --run --firefox zen https://chromewebstore.google.com/detail/vimium/dbepggeogbaibhgnhhndojpepiihcmeb
-    ```
-
-    Update `extport` anytime with:
-
-    ```powershell
-    extport upgrade
-    ```
-
-  </TabItem>
-  <TabItem label="npx (macOS / Linux / Windows)">
+  <TabItem label="npx (Node.js 20.12+)">
     Requires Node.js 20.12 or later. Paste any Chrome Web Store URL (or 32-char extension ID) to write `./<slug>-firefox.xpi`:
 
     ```sh

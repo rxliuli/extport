@@ -401,7 +401,7 @@ NEW_VERSION="$(EXTPORT_PKG_PATH="$APP_DIR/package.json" "$NODE_BIN" -e '
   } catch {}
 ' 2>/dev/null || true)"
 
-# 3. Write extport wrapper
+# 3. Write extport wrapper and shell env scripts
 mkdir -p "$BIN_DIR"
 ESCAPED_EXTPORT_HOME="$(sh_single_quote "$EXTPORT_HOME")"
 WRAPPER_TMP="$TMP_DIR/extport"
@@ -417,6 +417,45 @@ exec "\$EXTPORT_HOME/node/bin/node" "\$EXTPORT_HOME/app/dist/cli.mjs" "\$@"
 EOF
 chmod 755 "$WRAPPER_TMP"
 mv "$WRAPPER_TMP" "$BIN_DIR/extport"
+
+ENV_FILE="$EXTPORT_HOME/env"
+FISH_ENV_FILE="$EXTPORT_HOME/env.fish"
+ENV_TMP="$TMP_DIR/env"
+FISH_ENV_TMP="$TMP_DIR/env.fish"
+
+if [ "$EXTPORT_HOME" = "$HOME/.extport" ]; then
+  cat > "$ENV_TMP" <<'EOF'
+#!/bin/sh
+# extport shell setup
+case ":${PATH:-}:" in
+  *":$HOME/.extport/bin:"*) ;;
+  *) export PATH="$HOME/.extport/bin:${PATH:-}" ;;
+esac
+EOF
+  cat > "$FISH_ENV_TMP" <<'EOF'
+# extport shell setup
+fish_add_path "$HOME/.extport/bin"
+EOF
+else
+  ESCAPED_BIN_DIR="$(sh_single_quote "$BIN_DIR")"
+  cat > "$ENV_TMP" <<EOF
+#!/bin/sh
+# extport shell setup
+_extport_bin='${ESCAPED_BIN_DIR}'
+case ":\${PATH:-}:" in
+  *":\${_extport_bin}:"*) ;;
+  *) export PATH="\${_extport_bin}:\${PATH:-}" ;;
+esac
+unset _extport_bin
+EOF
+  cat > "$FISH_ENV_TMP" <<EOF
+# extport shell setup
+fish_add_path '${ESCAPED_BIN_DIR}'
+EOF
+fi
+chmod 644 "$ENV_TMP" "$FISH_ENV_TMP"
+mv "$ENV_TMP" "$ENV_FILE"
+mv "$FISH_ENV_TMP" "$FISH_ENV_FILE"
 
 # Verify the installed binary works
 "$BIN_DIR/extport" --version >/dev/null
@@ -464,14 +503,19 @@ else
   try_link_dir "/usr/local/bin" 0 || true
 fi
 
-# 4. Configure shell PATH idempotently
+# 4. Configure shell PATH idempotently via env / env.fish
 append_path_line() {
   rc_file="$1"
   line="$2"
-  needle="$3"
+  legacy_needle="$3"
+  env_needle="$4"
 
   if [ -f "$rc_file" ]; then
-    if grep -Fq "$BIN_DIR" "$rc_file" 2>/dev/null || grep -Fq "$needle" "$rc_file" 2>/dev/null; then
+    if grep -Fq "$BIN_DIR" "$rc_file" 2>/dev/null \
+      || grep -Fq "$legacy_needle" "$rc_file" 2>/dev/null \
+      || grep -Fq "$ENV_FILE" "$rc_file" 2>/dev/null \
+      || grep -Fq "$FISH_ENV_FILE" "$rc_file" 2>/dev/null \
+      || grep -Fq "$env_needle" "$rc_file" 2>/dev/null; then
       return 0
     fi
     if [ -s "$rc_file" ] && [ "$(tail -c 1 "$rc_file" | wc -l | tr -d '[:space:]')" = "0" ]; then
@@ -484,26 +528,37 @@ append_path_line() {
   printf '\n# extport\n%s\n' "$line" >> "$rc_file"
 }
 
-if [ "$EXTPORT_NO_MODIFY_PATH" != "1" ]; then
-  if [ "$EXTPORT_HOME" = "$HOME/.extport" ]; then
-    POSIX_PATH_EXPR='$HOME/.extport/bin'
-    FISH_PATH_EXPR='$HOME/.extport/bin'
-  else
-    POSIX_PATH_EXPR="$BIN_DIR"
-    FISH_PATH_EXPR="$BIN_DIR"
-  fi
-  POSIX_EXPORT_LINE="export PATH=\"${POSIX_PATH_EXPR}:\$PATH\""
+if [ "$EXTPORT_HOME" = "$HOME/.extport" ]; then
+  POSIX_PATH_EXPR='$HOME/.extport/bin'
+  POSIX_ENV_EXPR='$HOME/.extport/env'
+  FISH_ENV_EXPR='$HOME/.extport/env.fish'
+  POSIX_SOURCE_CMD='. "$HOME/.extport/env"'
+  POSIX_RC_LINE='[ -f "$HOME/.extport/env" ] && . "$HOME/.extport/env"'
+  FISH_SOURCE_CMD='source "$HOME/.extport/env.fish"'
+  FISH_RC_LINE='test -f "$HOME/.extport/env.fish"; and source "$HOME/.extport/env.fish"'
+else
+  ESCAPED_ENV_FILE="$(sh_single_quote "$ENV_FILE")"
+  ESCAPED_FISH_ENV_FILE="$(sh_single_quote "$FISH_ENV_FILE")"
+  POSIX_PATH_EXPR="$BIN_DIR"
+  POSIX_ENV_EXPR="$ENV_FILE"
+  FISH_ENV_EXPR="$FISH_ENV_FILE"
+  POSIX_SOURCE_CMD=". '${ESCAPED_ENV_FILE}'"
+  POSIX_RC_LINE="[ -f '${ESCAPED_ENV_FILE}' ] && . '${ESCAPED_ENV_FILE}'"
+  FISH_SOURCE_CMD="source '${ESCAPED_FISH_ENV_FILE}'"
+  FISH_RC_LINE="test -f '${ESCAPED_FISH_ENV_FILE}'; and source '${ESCAPED_FISH_ENV_FILE}'"
+fi
 
+if [ "$EXTPORT_NO_MODIFY_PATH" != "1" ]; then
   if [ "$NODE_OS" = "darwin" ]; then
     # Always configure ~/.zshrc on macOS (the default login shell)
-    append_path_line "$HOME/.zshrc" "$POSIX_EXPORT_LINE" "$POSIX_PATH_EXPR"
+    append_path_line "$HOME/.zshrc" "$POSIX_RC_LINE" "$POSIX_PATH_EXPR" "$POSIX_ENV_EXPR"
 
     USER_SHELL="$(basename "${SHELL:-/bin/zsh}")"
     if [ -f "$HOME/.bash_profile" ] || [ "$USER_SHELL" = "bash" ]; then
-      append_path_line "$HOME/.bash_profile" "$POSIX_EXPORT_LINE" "$POSIX_PATH_EXPR"
+      append_path_line "$HOME/.bash_profile" "$POSIX_RC_LINE" "$POSIX_PATH_EXPR" "$POSIX_ENV_EXPR"
     fi
     if [ -f "$HOME/.config/fish/config.fish" ] || [ "$USER_SHELL" = "fish" ]; then
-      append_path_line "$HOME/.config/fish/config.fish" "fish_add_path \"${FISH_PATH_EXPR}\"" "$FISH_PATH_EXPR"
+      append_path_line "$HOME/.config/fish/config.fish" "$FISH_RC_LINE" "$POSIX_PATH_EXPR" "$FISH_ENV_EXPR"
     fi
   else
     # Linux: interactive bash reads ~/.bashrc; login shells read ~/.profile or ~/.bash_profile
@@ -511,27 +566,27 @@ if [ "$EXTPORT_NO_MODIFY_PATH" != "1" ]; then
     CONFIGURED_RC=0
 
     if [ -f "$HOME/.bashrc" ] || [ "$USER_SHELL" = "bash" ]; then
-      append_path_line "$HOME/.bashrc" "$POSIX_EXPORT_LINE" "$POSIX_PATH_EXPR"
+      append_path_line "$HOME/.bashrc" "$POSIX_RC_LINE" "$POSIX_PATH_EXPR" "$POSIX_ENV_EXPR"
       CONFIGURED_RC=1
     fi
     if [ -f "$HOME/.profile" ]; then
-      append_path_line "$HOME/.profile" "$POSIX_EXPORT_LINE" "$POSIX_PATH_EXPR"
+      append_path_line "$HOME/.profile" "$POSIX_RC_LINE" "$POSIX_PATH_EXPR" "$POSIX_ENV_EXPR"
       CONFIGURED_RC=1
     fi
     if [ -f "$HOME/.bash_profile" ]; then
-      append_path_line "$HOME/.bash_profile" "$POSIX_EXPORT_LINE" "$POSIX_PATH_EXPR"
+      append_path_line "$HOME/.bash_profile" "$POSIX_RC_LINE" "$POSIX_PATH_EXPR" "$POSIX_ENV_EXPR"
       CONFIGURED_RC=1
     fi
     if [ -f "$HOME/.zshrc" ] || [ "$USER_SHELL" = "zsh" ]; then
-      append_path_line "$HOME/.zshrc" "$POSIX_EXPORT_LINE" "$POSIX_PATH_EXPR"
+      append_path_line "$HOME/.zshrc" "$POSIX_RC_LINE" "$POSIX_PATH_EXPR" "$POSIX_ENV_EXPR"
       CONFIGURED_RC=1
     fi
     if [ -f "$HOME/.config/fish/config.fish" ] || [ "$USER_SHELL" = "fish" ]; then
-      append_path_line "$HOME/.config/fish/config.fish" "fish_add_path \"${FISH_PATH_EXPR}\"" "$FISH_PATH_EXPR"
+      append_path_line "$HOME/.config/fish/config.fish" "$FISH_RC_LINE" "$POSIX_PATH_EXPR" "$FISH_ENV_EXPR"
       CONFIGURED_RC=1
     fi
     if [ "$CONFIGURED_RC" = "0" ]; then
-      append_path_line "$HOME/.profile" "$POSIX_EXPORT_LINE" "$POSIX_PATH_EXPR"
+      append_path_line "$HOME/.profile" "$POSIX_RC_LINE" "$POSIX_PATH_EXPR" "$POSIX_ENV_EXPR"
     fi
   fi
 fi
@@ -577,15 +632,11 @@ if [ "$IN_PATH" = "0" ]; then
   fi
   SHELL_NAME="$(basename "${SHELL:-$DEFAULT_SHELL}")"
   case "$SHELL_NAME" in
-    zsh|bash|fish) RELOAD_CMD="exec $SHELL_NAME" ;;
-    *) RELOAD_CMD="export PATH=\"$BIN_DIR:\$PATH\"" ;;
+    fish) RELOAD_CMD="$FISH_SOURCE_CMD" ;;
+    *) RELOAD_CMD="$POSIX_SOURCE_CMD" ;;
   esac
   say ""
-  if [ "$NODE_OS" = "darwin" ]; then
-    say "To start using extport in this terminal, open a new tab (Cmd+T) or run:"
-  else
-    say "To start using extport in this terminal, open a new terminal or run:"
-  fi
+  say "To start using extport in this terminal, run:"
   say "  $RELOAD_CMD"
 fi
 

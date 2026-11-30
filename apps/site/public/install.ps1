@@ -523,6 +523,51 @@ function verifyIntegrity(buf, integrity, shasum) {
         [IO.File]::WriteAllText($shWrapperTmp, ($shWrapper + "`n"), [Text.UTF8Encoding]::new($false))
         Move-Item -LiteralPath $shWrapperTmp -Destination $shWrapperPath -Force
 
+        # Write shell env scripts for dot-sourcing (e.g. `. "$env:USERPROFILE\.extport\env.ps1"`)
+        $envPs1Content = @(
+            '# extport shell setup'
+            '& {'
+            '    param([string]$Root)'
+            '    $binDir = Join-Path $Root ''bin'''
+            '    $needle = $binDir.Trim().TrimEnd(''\'', ''/'')'
+            '    $exists = $false'
+            '    if (-not [string]::IsNullOrWhiteSpace($env:Path)) {'
+            '        foreach ($entry in ($env:Path -split '';'')) {'
+            '            if ($entry.Trim().TrimEnd(''\'', ''/'') -ieq $needle) {'
+            '                $exists = $true'
+            '                break'
+            '            }'
+            '        }'
+            '    }'
+            '    if (-not $exists) {'
+            '        $env:Path = if ([string]::IsNullOrWhiteSpace($env:Path)) {'
+            '            $binDir'
+            '        } else {'
+            '            $binDir + '';'' + $env:Path'
+            '        }'
+            '    }'
+            '} $PSScriptRoot'
+        ) -join "`r`n"
+        $envPs1Path = Join-Path $extportHome 'env.ps1'
+        $envPs1Tmp = Join-Path $tmpDir 'env.ps1'
+        [IO.File]::WriteAllText($envPs1Tmp, ($envPs1Content + "`r`n"), [Text.UTF8Encoding]::new($false))
+        Move-Item -LiteralPath $envPs1Tmp -Destination $envPs1Path -Force
+
+        $posixEnvContent = @(
+            '#!/bin/sh'
+            '# extport shell setup (Git Bash / MSYS2)'
+            '_extport_home="${EXTPORT_HOME:-$HOME/.extport}"'
+            'case ":${PATH:-}:" in'
+            '  *":${_extport_home}/bin:"*) ;;'
+            '  *) export PATH="${_extport_home}/bin:${PATH:-}" ;;'
+            'esac'
+            'unset _extport_home'
+        ) -join "`n"
+        $posixEnvPath = Join-Path $extportHome 'env'
+        $posixEnvTmp = Join-Path $tmpDir 'env'
+        [IO.File]::WriteAllText($posixEnvTmp, ($posixEnvContent + "`n"), [Text.UTF8Encoding]::new($false))
+        Move-Item -LiteralPath $posixEnvTmp -Destination $posixEnvPath -Force
+
         # Verify the installed binary works (keep stderr visible for diagnostics)
         & $cmdWrapperPath --version > $null
         if ($LASTEXITCODE -ne 0) {
@@ -548,13 +593,20 @@ function verifyIntegrity(buf, integrity, shasum) {
             return
         }
 
+        $defaultExtportHome = Join-Path $userHome '.extport'
+        $envPs1Display = if ((Normalize-PathEntry $extportHome) -ieq (Normalize-PathEntry $defaultExtportHome)) {
+            '$env:USERPROFILE\.extport\env.ps1'
+        } else {
+            $envPs1Path
+        }
+
         if ($addedToSessionPath) {
             Write-Say ''
-            Write-Say 'Added extport to your User PATH (ready to use in this PowerShell window; open a new terminal for CMD or other apps).'
+            Write-Say ('Added extport to your User PATH (ready to use in this PowerShell window; in other open shells, run: . "' + $envPs1Display + '").')
         } elseif (-not (Test-PathListContains -PathList $env:Path -TargetDir $binDir)) {
             Write-Say ''
             Write-Say 'To start using extport in this session, run:'
-            Write-Say ('  $env:Path = "' + $binDir + ';" + $env:Path')
+            Write-Say ('  . "' + $envPs1Display + '"')
         }
 
         Write-Say ''
