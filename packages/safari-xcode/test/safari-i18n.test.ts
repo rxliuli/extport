@@ -4,6 +4,7 @@ import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
   SUPPORTED_APPLE_LOCALES,
+  assertValidSafariAppName,
   formatInfoPlistStrings,
   inspectExtensionLocales,
   mapWebExtLocaleToApple,
@@ -11,6 +12,7 @@ import {
   resolveGuideLocale,
   resolveLocalizedAppName,
   sanitizeAppName,
+  validateSafariAppName,
 } from '../src/safari-i18n'
 
 const tempDirs: string[] = []
@@ -83,9 +85,38 @@ describe('parseManifestMessageKey / sanitizeAppName / formatInfoPlistStrings', (
     expect(parseManifestMessageKey('Pangu Spacing')).toBeUndefined()
   })
 
-  it('sanitizes illegal path characters and falls back when empty', () => {
+  it('sanitizes illegal path and iOS CFBundleExecutable characters and falls back when empty', () => {
     expect(sanitizeAppName('Foo/Bar: Baz', 'Fallback')).toBe('Foo Bar Baz')
+    expect(sanitizeAppName('Pangu Spacing (Unofficial)', 'Fallback')).toBe('Pangu Spacing Unofficial')
+    expect(sanitizeAppName('AdBlock+ [Pro] {2}*', 'Fallback')).toBe('AdBlock Pro 2')
     expect(sanitizeAppName('   ', 'Fallback')).toBe('Fallback')
+  })
+
+  it('validates Safari app names against iOS CFBundleExecutable and Xcode path rules', () => {
+    expect(validateSafariAppName('Pangu Spacing', { projectType: 'both' })).toBeUndefined()
+    expect(validateSafariAppName('Pangu Spacing (Unofficial)', { projectType: 'macos' })).toBeUndefined()
+
+    const iosParens = validateSafariAppName('Pangu Spacing (Unofficial)', {
+      projectType: 'both',
+      rawManifestName: '__MSG_extension_name__',
+    })
+    expect(iosParens?.code).toBe('ios-executable-chars')
+    expect(iosParens?.invalidChars).toEqual(['(', ')'])
+    expect(iosParens?.message).toContain('CFBundleExecutable')
+    expect(iosParens?.message).toContain('__MSG_extension_name__')
+
+    const iosOnlyPlus = validateSafariAppName('Tool+ [Pro]', { projectType: 'ios' })
+    expect(iosOnlyPlus?.code).toBe('ios-executable-chars')
+    expect(iosOnlyPlus?.invalidChars).toEqual(['+', '[', ']'])
+
+    const macPath = validateSafariAppName('Foo/Bar: Baz', { projectType: 'macos' })
+    expect(macPath?.code).toBe('unsafe-path-chars')
+    expect(macPath?.invalidChars).toEqual(['/', ':'])
+
+    expect(() => assertValidSafariAppName('Pangu Spacing (Unofficial)', { projectType: 'both' })).toThrow(
+      /CFBundleExecutable/,
+    )
+    expect(() => assertValidSafariAppName('   ')).toThrow(/must not be empty/)
   })
 
   it('formats InfoPlist.strings with escaped quotes, backslashes, and newlines', () => {

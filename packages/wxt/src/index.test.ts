@@ -156,13 +156,13 @@ describe('resolveProjectName', () => {
     ).toBeUndefined()
   })
 
-  it('sanitizes plain manifest names and falls back to packageName when manifestName is omitted', async () => {
+  it('preserves raw plain manifest names for downstream validation and falls back to packageName when omitted', async () => {
     expect(
       await resolveProjectName({
-        manifestName: 'Foo/Bar: Baz',
+        manifestName: '  Foo/Bar: Baz  ',
         localesDirs: [],
       }),
-    ).toBe('Foo Bar Baz')
+    ).toBe('Foo/Bar: Baz')
 
     expect(
       await resolveProjectName({

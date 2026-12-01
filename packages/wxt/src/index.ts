@@ -1,7 +1,7 @@
 import 'wxt'
 import fs from 'node:fs/promises'
 import path from 'node:path'
-import { parseManifestMessageKey, resolveLocalizedAppName, sanitizeAppName } from '@extport/safari-xcode'
+import { assertValidSafariAppName, parseManifestMessageKey, resolveLocalizedAppName } from '@extport/safari-xcode'
 import { addViteConfig, addWxtPlugin, defineWxtModule } from 'wxt/modules'
 import { convertToXcodeProject, type SafariProjectType } from './safari-xcode'
 import { generateProjectConfig, loadProjectConfig, saveProjectConfig } from './project-config'
@@ -122,11 +122,15 @@ export function mergeDataCollectionPermissions(manifest: Record<string, unknown>
 }
 
 /**
- * Resolves the Xcode project / host app folder name from `manifest.name`
+ * Resolves the Xcode project / host app name from `manifest.name`
  * (expanding `__MSG_<key>__` placeholders against `_locales/`), falling back
  * to `package.json`'s `name` when `manifest.name` is unset. Returns `undefined`
  * when a `__MSG_*__` placeholder cannot be resolved so we never write a literal
  * `.output/__MSG_...__` path into `extport.config.json`.
+ *
+ * Unlike third-party extension porting, this does not silently strip invalid
+ * characters — Safari builds validate the resolved name with
+ * `assertValidSafariAppName` so App Store Connect incompatibilities fail fast.
  */
 export async function resolveProjectName(options: {
   manifestName?: string
@@ -135,21 +139,18 @@ export async function resolveProjectName(options: {
   packageName?: string
 }): Promise<string | undefined> {
   const rawManifest = options.manifestName?.trim()
-  const fallback = options.packageName?.trim()
-    ? sanitizeAppName(options.packageName, 'Safari Extension')
-    : 'Safari Extension'
   if (rawManifest) {
     if (parseManifestMessageKey(rawManifest)) {
       for (const localesDir of options.localesDirs) {
         const resolved = await resolveLocalizedAppName(localesDir, rawManifest, options.defaultLocale)
-        if (resolved) return sanitizeAppName(resolved, fallback)
+        if (resolved) return resolved.trim()
       }
       return undefined
     }
-    return sanitizeAppName(rawManifest, fallback)
+    return rawManifest
   }
   const rawPackage = options.packageName?.trim()
-  return rawPackage ? sanitizeAppName(rawPackage, 'Safari Extension') : undefined
+  return rawPackage || undefined
 }
 
 export default defineWxtModule<ExtportWxtOptions>({
@@ -177,6 +178,13 @@ export default defineWxtModule<ExtportWxtOptions>({
       localesDirs: [path.join(publicDir, '_locales')],
       packageName,
     })
+    const projectType = safari?.projectType ?? 'both'
+    if (wxt.config.browser === 'safari' && safari && projectName) {
+      assertValidSafariAppName(projectName, {
+        projectType,
+        rawManifestName: wxt.config.manifest.name,
+      })
+    }
     const outputPath = projectName ? `.output/${projectName}` : undefined
 
     if (extension || safari) {
@@ -264,7 +272,6 @@ export default defineWxtModule<ExtportWxtOptions>({
       )
     }
 
-    const projectType = safari.projectType ?? 'both'
     // Opening Xcode is only useful the first time (signing setup); on every
     // subsequent build it's noise, so it stays off unless asked for.
     const openProject = safari.openProject ?? false
@@ -291,6 +298,10 @@ export default defineWxtModule<ExtportWxtOptions>({
             `@extport/wxt: could not resolve localized manifest.name "${wxt.config.manifest.name}" from _locales/messages.json.`,
           )
         }
+        assertValidSafariAppName(projectName, {
+          projectType,
+          rawManifestName: wxt.config.manifest.name,
+        })
         const existing = await loadProjectConfig(wxt.config.root)
         const { config, changed } = generateProjectConfig(existing, {
           extension,

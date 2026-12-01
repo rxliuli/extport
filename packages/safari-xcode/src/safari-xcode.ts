@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import { run } from './exec'
-import { inspectExtensionLocales, parseManifestMessageKey, sanitizeAppName } from './safari-i18n'
+import { assertValidSafariAppName, inspectExtensionLocales, parseManifestMessageKey } from './safari-i18n'
 import {
   findMacOsAppInfoPlistPathsInPbx,
   patchPbxprojLocalizations,
@@ -98,11 +98,15 @@ export async function convertExtensionToXcodeProject(
   const resolvedSourceDir = opts.cwd ? path.resolve(opts.cwd, opts.sourceDir) : path.resolve(opts.sourceDir)
   const i18n = await inspectExtensionLocales(resolvedSourceDir)
 
-  const resolvedAppName =
+  const resolvedAppName = (
     opts.appName ??
-    (parseManifestMessageKey(opts.projectName)
-      ? sanitizeAppName(i18n.defaultName ?? opts.projectName, 'Safari Extension')
-      : opts.projectName)
+    (parseManifestMessageKey(opts.projectName) ? (i18n.defaultName ?? opts.projectName) : opts.projectName)
+  ).trim()
+
+  assertValidSafariAppName(resolvedAppName, {
+    projectType: opts.projectType,
+    rawManifestName: parseManifestMessageKey(opts.projectName) ? opts.projectName : undefined,
+  })
 
   const args = [
     'safari-web-extension-converter',

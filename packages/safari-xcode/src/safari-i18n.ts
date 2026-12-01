@@ -932,17 +932,90 @@ export const SETUP_GUIDE_COPY: Record<AppleLocale, SetupGuideCopy> = {
 
 const MSG_RE = /^__MSG_([^_@].*?)__$/
 
+/** Characters forbidden by Apple App Store Connect in `CFBundleExecutable` on iOS. */
+export const UNSUPPORTED_IOS_EXECUTABLE_CHARS = ['\\', '[', ']', '{', '}', '(', ')', '+', '*'] as const
+
+const UNSUPPORTED_IOS_EXECUTABLE_CHAR_SET = new Set<string>(UNSUPPORTED_IOS_EXECUTABLE_CHARS)
+const UNSAFE_PATH_CHAR_SET = new Set<string>(['/', ':', '\\', '?', '*', '|', '"', '<', '>'])
+
+export interface SafariAppNameIssue {
+  code: 'empty' | 'ios-executable-chars' | 'unsafe-path-chars'
+  invalidChars: string[]
+  message: string
+}
+
 /** Extracts `<key>` from a WebExtension `__MSG_<key>__` manifest placeholder, ignoring reserved `@@` keys. */
 export function parseManifestMessageKey(value: string): string | undefined {
   const match = value.trim().match(MSG_RE)
   return match?.[1]
 }
 
-/** Strips characters that break macOS filenames or Xcode scheme/project names. */
+/**
+ * Validates a Safari host-app / Xcode project name against macOS bundle path
+ * rules and (when targeting iOS) Apple App Store Connect's `CFBundleExecutable`
+ * character restrictions (`\ [ ] { } ( ) + *`).
+ */
+export function validateSafariAppName(
+  name: string,
+  options: { projectType?: 'macos' | 'ios' | 'both'; rawManifestName?: string } = {},
+): SafariAppNameIssue | undefined {
+  const trimmed = name.trim()
+  if (!trimmed) {
+    return {
+      code: 'empty',
+      invalidChars: [],
+      message: 'Safari app name must not be empty.',
+    }
+  }
+
+  const projectType = options.projectType ?? 'both'
+  const includesIos = projectType === 'ios' || projectType === 'both'
+  const sourceHint =
+    options.rawManifestName && parseManifestMessageKey(options.rawManifestName)
+      ? ` (resolved from manifest.name "${options.rawManifestName}")`
+      : ''
+  const fixHint =
+    'Override `manifest.name` for Safari in wxt.config.ts (e.g. `if (env.browser === "safari") manifest.name = "..."`) or remove those characters from the name.'
+
+  if (includesIos) {
+    const badIos = [...new Set([...trimmed].filter((ch) => UNSUPPORTED_IOS_EXECUTABLE_CHAR_SET.has(ch)))]
+    if (badIos.length > 0) {
+      return {
+        code: 'ios-executable-chars',
+        invalidChars: badIos,
+        message: `Safari app name "${trimmed}"${sourceHint} contains characters unsupported by iOS App Store Connect in CFBundleExecutable (${badIos.join(' ')}; forbidden set: ${UNSUPPORTED_IOS_EXECUTABLE_CHARS.join(' ')}). ${fixHint}`,
+      }
+    }
+  }
+
+  const badPath = [
+    ...new Set([...trimmed].filter((ch) => /[\u0000-\u001F\u007F]/.test(ch) || UNSAFE_PATH_CHAR_SET.has(ch))),
+  ]
+  if (badPath.length > 0) {
+    return {
+      code: 'unsafe-path-chars',
+      invalidChars: badPath,
+      message: `Safari app name "${trimmed}"${sourceHint} contains characters invalid for an Xcode project or app bundle name (${badPath.join(' ')}). ${fixHint}`,
+    }
+  }
+
+  return undefined
+}
+
+/** Throws an actionable error when a Safari app name would break Xcode conversion or iOS App Store upload. */
+export function assertValidSafariAppName(
+  name: string,
+  options: { projectType?: 'macos' | 'ios' | 'both'; rawManifestName?: string } = {},
+): void {
+  const issue = validateSafariAppName(name, options)
+  if (issue) throw new Error(issue.message)
+}
+
+/** Strips characters that break macOS filenames, Xcode scheme/project names, or iOS `CFBundleExecutable`. */
 export function sanitizeAppName(name: string, fallback: string): string {
   const cleaned = name
     .replace(/[\u0000-\u001F\u007F]/g, '')
-    .replace(/[/:\\?*|"<>]/g, ' ')
+    .replace(/[/:\\?*|"<>[\]{}()+]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim()
     .slice(0, 64)

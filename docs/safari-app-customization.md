@@ -54,6 +54,11 @@ why that gap is structural).
   `CFBundleName`, plus `LSHasLocalizedDisplayName = true` in macOS App `Info.plist`),
   and the setup guide `{name}` switches with the locale. Plain `manifest.name`
   strings skip `InfoPlist.strings` while still getting the 36-language guide.
+  For projects targeting iOS (`both` or `ios`), `@extport/wxt` and
+  `@extport/safari-xcode` fail fast at build time if the resolved app name
+  contains characters Apple App Store Connect rejects in `CFBundleExecutable`
+  (`\ [ ] { } ( ) + *`) — override `manifest.name` in the Safari branch of
+  `wxt.config.ts` when the shared default name includes parentheses or symbols.
 - A project that wants something completely custom can still overwrite these
   files from its own `build:done` hook — no extport config knob needed.
 

@@ -43,6 +43,8 @@ export {
 export {
   SETUP_GUIDE_COPY,
   SUPPORTED_APPLE_LOCALES,
+  UNSUPPORTED_IOS_EXECUTABLE_CHARS,
+  assertValidSafariAppName,
   formatInfoPlistStrings,
   inspectExtensionLocales,
   mapWebExtLocaleToApple,
@@ -51,7 +53,9 @@ export {
   resolveGuideLocale,
   resolveLocalizedAppName,
   sanitizeAppName,
+  validateSafariAppName,
   type AppleLocale,
   type ExtensionLocalizationInfo,
+  type SafariAppNameIssue,
   type SetupGuideCopy,
 } from './safari-i18n'

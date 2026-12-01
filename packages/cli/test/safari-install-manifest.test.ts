@@ -32,8 +32,10 @@ describe('normalizeExtensionVersion', () => {
 })
 
 describe('sanitizeAppName', () => {
-  it('strips illegal path characters and collapses whitespace', () => {
+  it('strips illegal path and iOS CFBundleExecutable characters and collapses whitespace', () => {
     expect(sanitizeAppName('Foo/Bar: Baz', 'Fallback')).toBe('Foo Bar Baz')
+    expect(sanitizeAppName('Pangu Spacing (Unofficial)', 'Fallback')).toBe('Pangu Spacing Unofficial')
+    expect(sanitizeAppName('AdBlock+ [Pro] {2}*', 'Fallback')).toBe('AdBlock Pro 2')
     expect(sanitizeAppName('   ', 'Fallback')).toBe('Fallback')
   })
 })
