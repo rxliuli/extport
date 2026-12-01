@@ -1,9 +1,11 @@
 # Safari app customization (design)
 
-Status: setup-instructions page **shipped** in @extport/wxt 0.0.9
-(`src/safari-setup-page.ts`), applied automatically on every Safari
-conversion with no configuration. Notifications polyfill **abandoned** —
-see §2.
+Status: setup-instructions page **shipped** in `@extport/safari-xcode` / `@extport/wxt`
+(`safari-setup-page.ts` + `safari-i18n.ts`), applied automatically on every Safari
+conversion with zero configuration — including 36-language setup guide localization,
+honest `.lproj` bundle registration, `__MSG_*__` manifest name resolution, and
+localized host-app display names (`InfoPlist.strings`). Notifications polyfill
+**abandoned** — see §2.
 
 ## Problem
 
@@ -14,12 +16,13 @@ on iOS where the flow is non-obvious (Settings → Apps → Safari → Extension
 
 ## Two features
 
-### 1. Setup instructions page — SHIPPED
+### 1. Setup instructions page & localization — SHIPPED
 
-`src/safari-setup-page.ts`, called from `convertToXcodeProject` after
-`updateProjectConfig`/`updateInfoPlist`. Replaces the generated
-`Main.html` / `Style.css` / `Script.js` with a platform-aware setup guide
-and widens the macOS window (325 → 480) so it isn't clipped.
+`packages/safari-xcode/src/safari-setup-page.ts` + `safari-i18n.ts`, called from
+`convertExtensionToXcodeProject` after `patchXcproj` / `patchXcprojLocalizations` /
+`updateInfoPlist`. Replaces the generated `Main.html` / `Style.css` / `Script.js`
+with a platform-aware, 36-language setup guide (with logical CSS RTL support for
+Arabic/Hebrew) and widens the macOS window (325 → 480) so it isn't clipped.
 
 **macOS:** status badge (via the generated `SFSafariExtensionManager`
 detection), four-step guide, and the "Open Safari Settings…" button —
@@ -30,14 +33,29 @@ plus a closing hint about the extensions button in the address bar. No
 status badge or deep link — neither has a public API on iOS (§2 covers
 why that gap is structural).
 
-**Zero configuration.** The extension's name is the only variable and it
-comes from the same manifest the converter named the project after. An
-earlier draft had a `safari.setupHint` field for per-extension usage
-text; it was dropped because how-to-use is genuinely divergent (passive
-effect vs popup vs options page) and a single line couldn't serve it.
-A project that wants something else overwrites these three files from its
-own `build:done` hook — that escape hatch exists without extport adding a
-knob for it.
+**Localization (zero configuration):**
+
+- **Honest `.lproj` bundle declarations:** Xcode's `localizations.supported` and
+  `Main.html` variants only register the Apple locales mapped from the extension's
+  actual `_locales/` directory (falling back to `en` when no `_locales/` exists),
+  so App Store language metadata and iOS Per-App Language stay truthful.
+- **36-language runtime guide across all platforms (`both`, `macos`, `ios`):**
+  `ViewController.swift` receives an idempotent `WKUserScript` right before
+  `self.webView.loadFileURL(` that exposes `Locale.preferredLanguages` at
+  `.atDocumentStart`. `Script.js` is bundled for all three project types
+  (including `--ios-only`, where `patchXcprojLocalizations` registers it in the
+  `Resources` group) and translates the guide using Apple's official macOS/iOS
+  system menu terminology.
+- **`__MSG_*__` name resolution & `InfoPlist.strings`:** When `manifest.name` is
+  a `__MSG_<key>__` placeholder, `@extport/wxt` and `@extport/safari-xcode`
+  resolve the default locale's name for `--app-name` / `.output/<name>` while
+  leaving `manifest.json` untouched so Safari's Extensions list localizes natively.
+  Each declared `.lproj` also gets an `InfoPlist.strings` (`CFBundleDisplayName` /
+  `CFBundleName`, plus `LSHasLocalizedDisplayName = true` in macOS App `Info.plist`),
+  and the setup guide `{name}` switches with the locale. Plain `manifest.name`
+  strings skip `InfoPlist.strings` while still getting the 36-language guide.
+- A project that wants something completely custom can still overwrite these
+  files from its own `build:done` hook — no extport config knob needed.
 
 **Two things worth knowing before touching this:**
 
@@ -50,7 +68,8 @@ knob for it.
   `show(platform, enabled, useSettings)` in a grouped project but
   `show(enabled, useSettings)` in a flat one. The script sniffs its first
   argument instead of requiring a matching ViewController, so one file
-  works with either — and the generated Swift is left untouched.
+  works with either. The only edit to generated Swift is the 5-line
+  `Locale.preferredLanguages` `WKUserScript` injection before `loadFileURL(`.
 
 ### 2. Notifications API polyfill — ABANDONED (2026-08-06)
 
@@ -127,25 +146,14 @@ badge, four steps and the button, with no hand-patching anywhere.
 
 ## Notes if you work on this again
 
-- **There are two project formats, and the Xcode that ran the converter
-  picks.** Xcode 27.2 and later generate new projects as JSON
-  (`project.xcproj`); earlier versions write the OpenStep `project.pbxproj`.
-  `safari-xcode.ts` checks which file is there. The JSON one is plain data
-  — targets carry their own `build-settings` and a readable `product-type` —
-  so `safari-xcproj.ts` parses it, edits the object and writes it back.
-  Xcode writes it with trailing commas, which `JSON.parse` rejects, hence
-  `parseXcproj`; it reads the strict JSON we write back without complaint
-  (verified with Xcode 27.2 on art-to-gif, 2026-11-15: `xcodebuild -list`,
-  `-showBuildSettings` and a full build of the macOS app). Everything below
-  about plutil and text substitution applies to the pbxproj path only.
-- **Read a pbxproj with `plutil`, never with regexes.** It's an OpenStep
-  property list, so `plutil -convert json -o - <path>` parses it natively —
-  Apple's own parser, no dependency, and it moves with the format. Writing
-  is a different matter: plutil can't emit OpenStep back, and a full rewrite
-  would drop the `/* … */` comments and turn every build into an
-  unreviewable diff. So `safari-xcode.ts` reads structure via plutil and
-  rewrites by pinpoint substitution on ids plutil handed it. Inferring
-  structure with regexes is what produced the bundle-id bug below.
+- **Requires Xcode 27.2+ (`project.xcproj`).** Xcode 27.2 and later generate
+  new projects in the JSON `project.xcproj` format, which allows reliable
+  structural patching of build settings, `.lproj` localizations, `InfoPlist.strings`
+  variant groups, and `--ios-only` `Script.js` resources without hand-generating
+  OpenStep UUIDs. `assertSupportedXcprojFormat` fails loudly with the detected
+  Xcode version if an older Xcode produces a legacy `project.pbxproj`.
+  Xcode writes `project.xcproj` with trailing commas, which `JSON.parse` rejects,
+  hence `parseXcproj`; it reads the strict JSON we write back without complaint.
 - **Bundle ids can't be told apart by their strings.** The converter does
   not reliably honour `--bundle-identifier`: it renames targets after the
   *project*, and which ones it mangles varies by Xcode version and by the

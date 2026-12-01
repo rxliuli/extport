@@ -1,7 +1,9 @@
 import { createHash } from 'node:crypto'
-import { existsSync } from 'node:fs'
-import { readdir, readFile } from 'node:fs/promises'
+import { readFile } from 'node:fs/promises'
 import path from 'node:path'
+import { parseManifestMessageKey, resolveLocalizedAppName, sanitizeAppName } from '@extport/safari-xcode'
+
+export { sanitizeAppName }
 
 export interface UnsupportedApiWarning {
   api: string
@@ -25,8 +27,6 @@ interface RawManifest {
   optional_permissions?: unknown
   side_panel?: unknown
 }
-
-const MSG_RE = /^__MSG_([^_].*?)__$/
 
 const UNSUPPORTED_PERMISSIONS: ReadonlyArray<{ key: string; api: string; reason: string }> = [
   { key: 'identity', api: 'chrome.identity', reason: 'OAuth / Google identity APIs are not supported in Safari' },
@@ -105,60 +105,6 @@ export function detectUnsupportedSafariApis(manifest: Record<string, unknown>): 
   return warnings
 }
 
-async function readLocaleMessage(
-  unpackedDir: string,
-  defaultLocale: string | undefined,
-  key: string,
-): Promise<string | undefined> {
-  const localesDir = path.join(unpackedDir, '_locales')
-  if (!existsSync(localesDir)) return undefined
-
-  const candidates: string[] = []
-  if (defaultLocale) candidates.push(defaultLocale)
-  candidates.push('en', 'en_US', 'en-US')
-
-  const available = await readdir(localesDir, { withFileTypes: true }).catch(() => [])
-  for (const entry of available) {
-    if (entry.isDirectory() && !candidates.includes(entry.name)) candidates.push(entry.name)
-  }
-
-  const targetLower = key.toLowerCase()
-  for (const locale of candidates) {
-    const file = path.join(localesDir, locale, 'messages.json')
-    if (!existsSync(file)) continue
-    try {
-      const raw = (await readFile(file, 'utf-8')).replace(/^\uFEFF/, '')
-      const messages = JSON.parse(raw) as Record<string, { message?: unknown }>
-      for (const [entryKey, entryVal] of Object.entries(messages)) {
-        if (
-          entryKey.toLowerCase() === targetLower &&
-          typeof entryVal?.message === 'string' &&
-          entryVal.message.trim()
-        ) {
-          return entryVal.message.trim()
-        }
-      }
-    } catch {
-      // Malformed locale file — fall through to the next candidate.
-    }
-  }
-  return undefined
-}
-
-/**
- * Strips characters that break macOS filenames or Xcode scheme/project names.
- */
-export function sanitizeAppName(name: string, fallback: string): string {
-  const cleaned = name
-    .replace(/[\u0000-\u001F\u007F]/g, '')
-    .replace(/[/:\\?*|"<>]/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .slice(0, 64)
-    .trim()
-  return cleaned || fallback
-}
-
 /**
  * Normalizes a Chrome manifest version (1–4 dot-separated integers, sometimes
  * with leading zeros) into a valid Apple `CFBundleShortVersionString` (1–3
@@ -223,13 +169,12 @@ export async function inspectExtensionManifest(unpackedDir: string, fallbackName
 
   const rawName = typeof manifest.name === 'string' && manifest.name.trim() ? manifest.name.trim() : fallbackName
   let resolvedName = rawName
-  const msgMatch = rawName.match(MSG_RE)
-  if (msgMatch) {
+  if (parseManifestMessageKey(rawName)) {
     const defaultLocale = typeof manifest.default_locale === 'string' ? manifest.default_locale : undefined
-    const localized = await readLocaleMessage(unpackedDir, defaultLocale, msgMatch[1]!)
+    const localized = await resolveLocalizedAppName(path.join(unpackedDir, '_locales'), rawName, defaultLocale)
     resolvedName =
       localized ??
-      (typeof manifest.short_name === 'string' && !MSG_RE.test(manifest.short_name)
+      (typeof manifest.short_name === 'string' && !parseManifestMessageKey(manifest.short_name)
         ? manifest.short_name
         : fallbackName)
   }

@@ -29,6 +29,7 @@ export async function convertToXcodeProject(
     sourceDir: `.output/safari-mv${opts.manifestVersion}`,
     outputDir: '.output',
     projectName: opts.projectName,
+    appName: opts.projectName,
     version: packageJson.version,
     appCategory: opts.appCategory,
     bundleIdentifier: opts.bundleIdentifier,

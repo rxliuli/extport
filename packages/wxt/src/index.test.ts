@@ -1,5 +1,20 @@
-import { describe, expect, it } from 'vitest'
-import { assertStoragePermission, mergeDataCollectionPermissions, normalizeOptions, pluginSource } from './index'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
+import { afterEach, describe, expect, it } from 'vitest'
+import {
+  assertStoragePermission,
+  mergeDataCollectionPermissions,
+  normalizeOptions,
+  pluginSource,
+  resolveProjectName,
+} from './index'
+
+const tempDirs: string[] = []
+
+afterEach(async () => {
+  await Promise.all(tempDirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })))
+})
 
 describe('normalizeOptions', () => {
   it('reads the nested shape', () => {
@@ -85,7 +100,75 @@ describe('mergeDataCollectionPermissions', () => {
     const manifest: Record<string, unknown> = {}
     mergeDataCollectionPermissions(manifest)
     mergeDataCollectionPermissions(manifest)
-    const gecko = (manifest.browser_specific_settings as { gecko: { data_collection_permissions: { optional: string[] } } }).gecko
+    const gecko = (
+      manifest.browser_specific_settings as { gecko: { data_collection_permissions: { optional: string[] } } }
+    ).gecko
     expect(gecko.data_collection_permissions.optional).toEqual(['technicalAndInteraction'])
+  })
+})
+
+describe('resolveProjectName', () => {
+  it('resolves __MSG_*__ manifest names from _locales using default_locale', async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), 'extport-wxt-i18n-'))
+    tempDirs.push(dir)
+    const localesDir = path.join(dir, '_locales')
+    await mkdir(path.join(localesDir, 'en'), { recursive: true })
+    await mkdir(path.join(localesDir, 'zh_CN'), { recursive: true })
+    await writeFile(
+      path.join(localesDir, 'en', 'messages.json'),
+      JSON.stringify({ extension_name: { message: 'Pangu Spacing (Unofficial)' } }),
+    )
+    await writeFile(
+      path.join(localesDir, 'zh_CN', 'messages.json'),
+      JSON.stringify({ extension_name: { message: '盘古之白' } }),
+    )
+
+    expect(
+      await resolveProjectName({
+        manifestName: '__MSG_extension_name__',
+        defaultLocale: 'en',
+        localesDirs: [localesDir],
+        packageName: 'pangu-spacing',
+      }),
+    ).toBe('Pangu Spacing (Unofficial)')
+
+    expect(
+      await resolveProjectName({
+        manifestName: '__MSG_extension_name__',
+        defaultLocale: 'zh_CN',
+        localesDirs: [localesDir],
+        packageName: 'pangu-spacing',
+      }),
+    ).toBe('盘古之白')
+  })
+
+  it('returns undefined when __MSG_*__ cannot be resolved so literal placeholders never become paths', async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), 'extport-wxt-i18n-'))
+    tempDirs.push(dir)
+
+    expect(
+      await resolveProjectName({
+        manifestName: '__MSG_missing_key__',
+        defaultLocale: 'en',
+        localesDirs: [path.join(dir, '_locales')],
+        packageName: 'my-ext',
+      }),
+    ).toBeUndefined()
+  })
+
+  it('sanitizes plain manifest names and falls back to packageName when manifestName is omitted', async () => {
+    expect(
+      await resolveProjectName({
+        manifestName: 'Foo/Bar: Baz',
+        localesDirs: [],
+      }),
+    ).toBe('Foo Bar Baz')
+
+    expect(
+      await resolveProjectName({
+        localesDirs: [],
+        packageName: 'my-ext',
+      }),
+    ).toBe('my-ext')
   })
 })

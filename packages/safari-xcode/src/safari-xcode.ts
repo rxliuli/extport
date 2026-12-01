@@ -1,8 +1,16 @@
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import { capture, run } from './exec'
+import { inspectExtensionLocales, parseManifestMessageKey, sanitizeAppName } from './safari-i18n'
 import { writeSetupPage } from './safari-setup-page'
-import { parseXcproj, patchXcproj, serializeXcproj } from './safari-xcproj'
+import {
+  findMacOsAppInfoPlistPaths,
+  parseXcproj,
+  patchXcproj,
+  patchXcprojLocalizations,
+  serializeXcproj,
+  type XcprojProject,
+} from './safari-xcproj'
 
 export type SafariProjectType = 'macos' | 'ios' | 'both'
 
@@ -36,15 +44,44 @@ export interface ConvertedXcodeProject {
   projectName: string
 }
 
-function escapeRegExp(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-}
-
 async function exists(file: string): Promise<boolean> {
   return fs.access(file).then(
     () => true,
     () => false,
   )
+}
+
+async function readXcodeVersion(): Promise<string | undefined> {
+  try {
+    const out = await capture('xcodebuild', ['-version'])
+    const firstLine = out.split(/\r?\n/)[0]?.trim()
+    return firstLine || undefined
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * Verifies the generated `.xcodeproj` uses Xcode 27.2+'s JSON `project.xcproj`
+ * format. Fails loudly with an actionable message if an older Xcode generated a
+ * legacy OpenStep `project.pbxproj` instead.
+ */
+export async function assertSupportedXcprojFormat(
+  xcodeprojPath: string,
+  detectXcodeVersion: () => Promise<string | undefined> = readXcodeVersion,
+): Promise<string> {
+  const xcprojPath = path.join(xcodeprojPath, 'project.xcproj')
+  if (await exists(xcprojPath)) return xcprojPath
+
+  const xcodeVersion = await detectXcodeVersion()
+  const versionDetail = xcodeVersion ? ` (detected ${xcodeVersion})` : ''
+  const pbxprojPath = path.join(xcodeprojPath, 'project.pbxproj')
+  if (await exists(pbxprojPath)) {
+    throw new Error(
+      `Xcode 27.2+ is required (JSON project.xcproj format), but safari-web-extension-converter generated a legacy project.pbxproj${versionDetail}. Upgrade Xcode to 27.2 or newer and retry.`,
+    )
+  }
+  throw new Error(`Could not find project.xcproj in ${xcodeprojPath}${versionDetail}.`)
 }
 
 /**
@@ -78,14 +115,23 @@ async function locateGeneratedProject(outputDir: string, expectedName: string): 
 }
 
 /**
- * Runs `xcrun safari-web-extension-converter`, patches the generated project
- * (version, category, team, bundle ids) for both OpenStep `project.pbxproj`
- * and Xcode 27.2 JSON `project.xcproj`, and replaces the placeholder host-app
- * page with a real setup guide.
+ * Runs `xcrun safari-web-extension-converter`, validates Xcode 27.2+
+ * `project.xcproj` format, patches build settings and localizations (`.lproj`,
+ * `InfoPlist.strings`, unified `Script.js`), and installs the localized setup
+ * guide across macOS and iOS.
  */
 export async function convertExtensionToXcodeProject(
   opts: ConvertExtensionToXcodeProjectOptions,
 ): Promise<ConvertedXcodeProject> {
+  const resolvedSourceDir = opts.cwd ? path.resolve(opts.cwd, opts.sourceDir) : path.resolve(opts.sourceDir)
+  const i18n = await inspectExtensionLocales(resolvedSourceDir)
+
+  const resolvedAppName =
+    opts.appName ??
+    (parseManifestMessageKey(opts.projectName)
+      ? sanitizeAppName(i18n.defaultName ?? opts.projectName, 'Safari Extension')
+      : opts.projectName)
+
   const args = [
     'safari-web-extension-converter',
     '--bundle-identifier',
@@ -93,7 +139,7 @@ export async function convertExtensionToXcodeProject(
     '--project-location',
     opts.outputDir,
   ]
-  if (opts.appName) args.push('--app-name', opts.appName)
+  if (resolvedAppName) args.push('--app-name', resolvedAppName)
   if (opts.copyResources) args.push('--copy-resources')
   args.push('--force', '--no-prompt')
   if (opts.projectType === 'ios') args.push('--ios-only')
@@ -104,99 +150,80 @@ export async function convertExtensionToXcodeProject(
   await run('xcrun', args, { cwd: opts.cwd, stream: opts.stream })
 
   const resolvedOutputDir = opts.cwd ? path.resolve(opts.cwd, opts.outputDir) : path.resolve(opts.outputDir)
-  const located = await locateGeneratedProject(resolvedOutputDir, opts.appName ?? opts.projectName)
+  const located = await locateGeneratedProject(resolvedOutputDir, resolvedAppName)
+  const hasLocalizedNames = i18n.isLocalizedName && Object.keys(i18n.localizedNames).length > 0
 
-  await updateProjectConfig({
-    projectName: located.projectName,
-    xcodeprojPath: located.xcodeprojPath,
-    version: opts.version,
+  const xcprojPath = await assertSupportedXcprojFormat(located.xcodeprojPath)
+  const project = parseXcproj(await fs.readFile(xcprojPath, 'utf-8'))
+  patchXcproj(project, {
     appCategory: opts.appCategory,
     bundleIdentifier: opts.bundleIdentifier,
     developmentTeam: opts.developmentTeam,
+    version: opts.version,
+    projectVersion: parseProjectVersion(opts.version),
   })
-  await updateInfoPlist(located.projectDir)
+  patchXcprojLocalizations(project, {
+    locales: i18n.locales,
+    developmentLocale: i18n.developmentLocale,
+    includeScriptJs: true,
+    includeInfoPlistStrings: hasLocalizedNames,
+  })
+  await fs.writeFile(xcprojPath, serializeXcproj(project))
+
+  await updateInfoPlist(located.projectDir, project, { hasLocalizedDisplayName: hasLocalizedNames })
 
   // Cosmetic: a failure here must not fail an otherwise good build.
   const wrote = await writeSetupPage({
     projectName: located.projectName,
     projectRoot: located.projectDir,
     projectType: opts.projectType,
+    locales: i18n.locales,
+    developmentLocale: i18n.developmentLocale,
+    localizedNames: i18n.localizedNames,
+    defaultDisplayName: i18n.defaultName ?? located.projectName,
   })
   if (!wrote) opts.log?.("couldn't find the host app's Resources directory — left the generated setup page in place")
 
   return located
 }
 
-interface PatchProjectOptions {
-  projectName: string
-  xcodeprojPath: string
-  version: string
-  appCategory: string
-  bundleIdentifier: string
-  developmentTeam?: string
-}
+async function updateInfoPlist(
+  projectDir: string,
+  project: XcprojProject,
+  options: { hasLocalizedDisplayName: boolean },
+): Promise<void> {
+  const macosAppPlists = new Set(
+    options.hasLocalizedDisplayName
+      ? findMacOsAppInfoPlistPaths(project).map((rel) => path.resolve(projectDir, rel))
+      : [],
+  )
 
-/**
- * Xcode 27.2 and later generate new projects in the JSON `project.xcproj`
- * format; earlier versions write the OpenStep `project.pbxproj`. Which one the
- * converter produced depends only on the Xcode that ran it, so look rather
- * than guess from a version number.
- */
-async function updateProjectConfig(options: PatchProjectOptions): Promise<void> {
-  const projectVersion = parseProjectVersion(options.version)
-  const xcprojPath = path.join(options.xcodeprojPath, 'project.xcproj')
-  if (await exists(xcprojPath)) {
-    const project = patchXcproj(parseXcproj(await fs.readFile(xcprojPath, 'utf-8')), {
-      appCategory: options.appCategory,
-      bundleIdentifier: options.bundleIdentifier,
-      developmentTeam: options.developmentTeam,
-      version: options.version,
-      projectVersion,
-    })
-    await fs.writeFile(xcprojPath, serializeXcproj(project))
-    return
-  }
-
-  const projectConfigPath = path.join(options.xcodeprojPath, 'project.pbxproj')
-  const content = await fs.readFile(projectConfigPath, 'utf-8')
-  const desired = resolveBundleIds(await readPbxObjects(projectConfigPath), options.bundleIdentifier)
-  const escapedName = escapeRegExp(options.projectName)
-  const newContent = applyBundleIds(content, desired)
-    .replaceAll('MARKETING_VERSION = 1.0;', `MARKETING_VERSION = ${options.version};`)
-    .replace(
-      new RegExp(`INFOPLIST_KEY_CFBundleDisplayName = ("?${escapedName}"?);`, 'g'),
-      `INFOPLIST_KEY_CFBundleDisplayName = $1;\n\t\t\t\tINFOPLIST_KEY_LSApplicationCategoryType = "${options.appCategory}";`,
-    )
-    .replace(
-      /GCC_WARN_UNUSED_VARIABLE = YES;/g,
-      `GCC_WARN_UNUSED_VARIABLE = YES;\n\t\t\t\tINFOPLIST_KEY_LSApplicationCategoryType = "${options.appCategory}";`,
-    )
-    .replace(
-      new RegExp(`INFOPLIST_KEY_CFBundleDisplayName = ("?${escapedName}"?);`, 'g'),
-      `INFOPLIST_KEY_CFBundleDisplayName = $1;\n\t\t\t\tINFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;`,
-    )
-    .replaceAll(
-      'COPY_PHASE_STRIP = NO;',
-      options.developmentTeam
-        ? `COPY_PHASE_STRIP = NO;\n\t\t\t\tDEVELOPMENT_TEAM = ${options.developmentTeam};`
-        : 'COPY_PHASE_STRIP = NO;',
-    )
-    .replace(/CURRENT_PROJECT_VERSION = \d+;/g, `CURRENT_PROJECT_VERSION = ${projectVersion};`)
-  await fs.writeFile(projectConfigPath, newContent)
-}
-
-async function updateInfoPlist(projectDir: string): Promise<void> {
   const files = await findPlistFiles(projectDir)
   for (const file of files) {
-    const content = await fs.readFile(file, 'utf-8')
-    if (content.includes('<key>CFBundleVersion</key>')) continue
-    await fs.writeFile(
-      file,
-      content.replaceAll(
+    let content = await fs.readFile(file, 'utf-8')
+    let changed = false
+
+    if (!content.includes('<key>CFBundleVersion</key>')) {
+      content = content.replaceAll(
         '</dict>\n</plist>',
         '\t<key>CFBundleVersion</key>\n\t<string>$(CURRENT_PROJECT_VERSION)</string>\n</dict>\n</plist>',
-      ),
-    )
+      )
+      changed = true
+    }
+
+    // macOS Finder only displays localized app names from InfoPlist.strings when
+    // LSHasLocalizedDisplayName is true in the macOS app target's Info.plist.
+    if (macosAppPlists.has(path.resolve(file)) && !content.includes('<key>LSHasLocalizedDisplayName</key>')) {
+      content = content.replaceAll(
+        '</dict>\n</plist>',
+        '\t<key>LSHasLocalizedDisplayName</key>\n\t<true/>\n</dict>\n</plist>',
+      )
+      changed = true
+    }
+
+    if (changed) {
+      await fs.writeFile(file, content)
+    }
   }
 }
 
@@ -217,82 +244,4 @@ export function parseProjectVersion(version: string): number {
   const minor = Number.isFinite(parts[1]) ? parts[1]! : 0
   const patch = Number.isFinite(parts[2]) ? parts[2]! : 0
   return Math.max(1, major * 10000 + minor * 100 + patch)
-}
-
-function quote(value: string): string {
-  return /^[A-Za-z0-9._]+$/.test(value) ? value : `"${value}"`
-}
-
-const PRODUCT_TYPE_APPLICATION = 'com.apple.product-type.application'
-const PRODUCT_TYPE_APP_EXTENSION = 'com.apple.product-type.app-extension'
-/** What the converter itself uses, and what it writes into ViewController.swift. */
-const EXTENSION_SUFFIX = '.Extension'
-
-/** One entry of a pbxproj's flat `objects` map, as plutil hands it back. */
-export interface PbxObject {
-  isa?: string
-  productType?: string
-  buildConfigurationList?: string
-  buildConfigurations?: string[]
-}
-
-/**
- * A `};` at two tabs closes a top-level object; nested lists and dicts are
- * deeper. The id's trailing comment is optional and its content doesn't
- * matter: older Xcode writes a bare config name there (e.g. "Debug"), while
- * Xcode 27 writes a full sentence instead (observed on gmail-notifier
- * 2026-10-02: `Debug configuration for PBXNativeTarget "Inbox Notifier for
- * Gmail"`). Either way the block is already keyed by the 24-hex object id,
- * which is all `resolveBundleIds` ever hands back.
- */
-const BUILD_CONFIG_BLOCK = /([0-9A-Fa-f]{24})(?: \/\*[^*]*\*\/)? = \{\s*isa = XCBuildConfiguration;[\s\S]*?\n\t\t\};/g
-const SINGLE_BUNDLE_ID = /PRODUCT_BUNDLE_IDENTIFIER = ("[^"]*"|[^;]+);/
-
-/**
- * A pbxproj is an OpenStep property list, so Apple's own parser reads it
- * natively. Going through plutil means the project's structure is never
- * something we infer — if the format shifts, plutil shifts with it.
- */
-export async function readPbxObjects(pbxprojPath: string): Promise<Record<string, PbxObject>> {
-  const json = await capture('plutil', ['-convert', 'json', '-o', '-', pbxprojPath])
-  return (JSON.parse(json) as { objects?: Record<string, PbxObject> }).objects ?? {}
-}
-
-/**
- * Which bundle id each XCBuildConfiguration must end up with: the app's
- * configurations get the configured bundleIdentifier, its extension's get that
- * plus `.Extension`. Resolved by walking target -> configuration list ->
- * configurations, all by object id.
- */
-export function resolveBundleIds(objects: Record<string, PbxObject>, bundleIdentifier: string): Map<string, string> {
-  const desired = new Map<string, string>()
-  for (const target of Object.values(objects)) {
-    if (target.isa !== 'PBXNativeTarget' || !target.buildConfigurationList) continue
-
-    const id =
-      target.productType === PRODUCT_TYPE_APPLICATION
-        ? bundleIdentifier
-        : target.productType === PRODUCT_TYPE_APP_EXTENSION
-          ? bundleIdentifier + EXTENSION_SUFFIX
-          : undefined
-    if (!id) continue
-
-    const list = objects[target.buildConfigurationList]
-    if (list?.isa !== 'XCConfigurationList') continue
-    for (const configId of list.buildConfigurations ?? []) desired.set(configId, id)
-  }
-  return desired
-}
-
-/**
- * Rewrite only the configurations named in `desired`, in place.
- */
-export function applyBundleIds(content: string, desired: Map<string, string>): string {
-  if (desired.size === 0) return content
-
-  return content.replace(BUILD_CONFIG_BLOCK, (block, configId: string) => {
-    const want = desired.get(configId)
-    if (!want) return block
-    return block.replace(SINGLE_BUNDLE_ID, `PRODUCT_BUNDLE_IDENTIFIER = ${quote(want)};`)
-  })
 }

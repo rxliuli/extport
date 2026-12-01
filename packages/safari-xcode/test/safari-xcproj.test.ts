@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { parseXcproj, patchXcproj, serializeXcproj, type XcprojProject } from '../src/safari-xcproj'
+import {
+  findMacOsAppInfoPlistPaths,
+  parseXcproj,
+  patchXcproj,
+  patchXcprojLocalizations,
+  serializeXcproj,
+  type XcprojProject,
+} from '../src/safari-xcproj'
 
 const SETTINGS = {
   appCategory: 'public.app-category.productivity',
@@ -11,23 +18,49 @@ const SETTINGS = {
 
 /** The shape safari-web-extension-converter writes with Xcode 27.2, cut down to what gets patched. */
 function project(): XcprojProject {
-  const target = (name: string, productType: string, bundleId: string) => ({
+  const target = (name: string, productType: string, bundleId: string, sdkroot: string, infoPlist: string) => ({
     name,
     'product-type': productType,
     'build-settings': {
       CURRENT_PROJECT_VERSION: '1',
+      INFOPLIST_FILE: infoPlist,
       INFOPLIST_KEY_CFBundleDisplayName: name,
       MARKETING_VERSION: '1.0',
       PRODUCT_BUNDLE_IDENTIFIER: bundleId,
+      SDKROOT: sdkroot,
       SWIFT_VERSION: '5.0',
     },
   })
   return {
+    localizations: { development: 'en', supported: ['Base'] },
+    files: [
+      {
+        kind: 'group',
+        path: 'Shared (App)',
+        children: [
+          {
+            kind: 'group',
+            path: 'Resources',
+            children: [
+              {
+                kind: 'variant-group',
+                name: 'Main.html',
+                'target-membership': ['App (iOS)/resources', 'App (macOS)/resources'],
+                children: [{ path: 'Base.lproj/Main.html' }],
+              },
+              { path: 'Icon.png', 'target-membership': ['App (iOS)/resources', 'App (macOS)/resources'] },
+              { path: 'Style.css', 'target-membership': ['App (iOS)/resources', 'App (macOS)/resources'] },
+              { path: 'Script.js', 'target-membership': ['App (iOS)/resources', 'App (macOS)/resources'] },
+            ],
+          },
+        ],
+      },
+    ],
     targets: [
-      target('App (iOS)', 'application', 'com.example.App'),
-      target('App (macOS)', 'application', 'com.example.App'),
-      target('App Extension (iOS)', 'app-extension', 'com.example.app'),
-      target('App Extension (macOS)', 'app-extension', 'com.example.app'),
+      target('App (iOS)', 'application', 'com.example.App', 'iphoneos', 'iOS (App)/Info.plist'),
+      target('App (macOS)', 'application', 'com.example.App', 'macosx', 'macOS (App)/Info.plist'),
+      target('App Extension (iOS)', 'app-extension', 'com.example.app', 'iphoneos', 'iOS (Extension)/Info.plist'),
+      target('App Extension (macOS)', 'app-extension', 'com.example.app', 'macosx', 'macOS (Extension)/Info.plist'),
     ],
     'build-settings': { COPY_PHASE_STRIP: 'NO', GCC_WARN_UNUSED_VARIABLE: 'YES' },
     'last-upgrade': '27.2',
@@ -37,8 +70,6 @@ function project(): XcprojProject {
 const settingsOf = (patched: XcprojProject, index: number) => patched.targets![index]!['build-settings']!
 
 describe('parseXcproj', () => {
-  // Exactly how Xcode 27.2 writes it: a comma after the last entry of every
-  // object and array, which JSON.parse refuses.
   it('reads a file with trailing commas', () => {
     const text = `{
   "configurations": [
@@ -71,8 +102,6 @@ describe('parseXcproj', () => {
 })
 
 describe('patchXcproj', () => {
-  // Same failure the pbxproj path guards against: an extension whose id is
-  // not prefixed with its app's makes Xcode refuse to build.
   it('gives each app the configured id and each extension a prefixed one', () => {
     const patched = patchXcproj(project(), SETTINGS)
     expect(patched.targets!.map((t) => t['build-settings']!.PRODUCT_BUNDLE_IDENTIFIER)).toEqual([
@@ -127,7 +156,11 @@ describe('patchXcproj', () => {
 
   it('ignores targets that are neither an app nor an app extension', () => {
     const input = project()
-    input.targets!.push({ name: 'AppTests', 'product-type': 'unit-test-bundle', 'build-settings': { MARKETING_VERSION: '1.0' } })
+    input.targets!.push({
+      name: 'AppTests',
+      'product-type': 'unit-test-bundle',
+      'build-settings': { MARKETING_VERSION: '1.0' },
+    })
     const patched = patchXcproj(input, SETTINGS)
     expect(settingsOf(patched, 4)).toEqual({ MARKETING_VERSION: '1.0' })
   })
@@ -147,5 +180,120 @@ describe('patchXcproj', () => {
 
   it('copes with a project that has no targets or settings', () => {
     expect(patchXcproj({}, SETTINGS)['build-settings']).toMatchObject({ DEVELOPMENT_TEAM: 'ABCDE12345' })
+  })
+})
+
+describe('patchXcprojLocalizations', () => {
+  it('registers supported localizations, Main.html variants, and InfoPlist.strings variants idempotently', () => {
+    const input = project()
+    const once = patchXcprojLocalizations(input, {
+      locales: ['en', 'zh-Hans', 'zh-Hant'],
+      developmentLocale: 'en',
+      includeScriptJs: true,
+      includeInfoPlistStrings: true,
+    })
+
+    expect(once.localizations).toEqual({
+      development: 'en',
+      supported: ['Base', 'en', 'zh-Hans', 'zh-Hant'],
+    })
+
+    const resources = once.files![0]!.children![0]!.children!
+    const mainHtml = resources.find((n) => n.name === 'Main.html')!
+    expect(mainHtml.children).toEqual([
+      { path: 'Base.lproj/Main.html' },
+      { path: 'en.lproj/Main.html' },
+      { path: 'zh-Hans.lproj/Main.html' },
+      { path: 'zh-Hant.lproj/Main.html' },
+    ])
+
+    // Does not duplicate Script.js when already present
+    expect(resources.filter((n) => n.path === 'Script.js')).toHaveLength(1)
+
+    const infoPlist = resources.find((n) => n.name === 'InfoPlist.strings')!
+    expect(infoPlist).toEqual({
+      kind: 'variant-group',
+      name: 'InfoPlist.strings',
+      'target-membership': ['App (iOS)/resources', 'App (macOS)/resources'],
+      children: [
+        { path: 'en.lproj/InfoPlist.strings' },
+        { path: 'zh-Hans.lproj/InfoPlist.strings' },
+        { path: 'zh-Hant.lproj/InfoPlist.strings' },
+      ],
+    })
+
+    expect(
+      patchXcprojLocalizations(structuredClone(once), {
+        locales: ['en', 'zh-Hans', 'zh-Hant'],
+        developmentLocale: 'en',
+        includeScriptJs: true,
+        includeInfoPlistStrings: true,
+      }),
+    ).toEqual(once)
+  })
+
+  it('adds Script.js to an --ios-only Resources group and omits InfoPlist.strings when not localized', () => {
+    const iosOnly: XcprojProject = {
+      localizations: { development: 'en', supported: ['Base'] },
+      files: [
+        {
+          kind: 'group',
+          path: 'My Ext',
+          children: [
+            {
+              kind: 'group',
+              path: 'Resources',
+              children: [
+                {
+                  kind: 'variant-group',
+                  name: 'Main.html',
+                  'target-membership': ['My Ext/resources'],
+                  children: [{ path: 'Base.lproj/Main.html' }],
+                },
+                { path: 'Style.css', 'target-membership': ['My Ext/resources'] },
+              ],
+            },
+          ],
+        },
+      ],
+    }
+
+    patchXcprojLocalizations(iosOnly, {
+      locales: ['en', 'ja'],
+      includeScriptJs: true,
+      includeInfoPlistStrings: false,
+    })
+
+    const resources = iosOnly.files![0]!.children![0]!.children!
+    expect(resources.find((n) => n.path === 'Script.js')).toEqual({
+      path: 'Script.js',
+      'target-membership': ['My Ext/resources'],
+    })
+    expect(resources.find((n) => n.name === 'InfoPlist.strings')).toBeUndefined()
+  })
+})
+
+describe('findMacOsAppInfoPlistPaths', () => {
+  it('returns only macOS application Info.plist paths in both, macos-only, and ios-only layouts', () => {
+    expect(findMacOsAppInfoPlistPaths(project())).toEqual(['macOS (App)/Info.plist'])
+
+    const macosOnly: XcprojProject = {
+      'build-settings': { SDKROOT: 'macosx' },
+      targets: [
+        { name: 'App', 'product-type': 'application', 'build-settings': { INFOPLIST_FILE: 'App/Info.plist' } },
+        {
+          name: 'App Extension',
+          'product-type': 'app-extension',
+          'build-settings': { INFOPLIST_FILE: 'App Extension/Info.plist' },
+        },
+      ],
+    }
+    expect(findMacOsAppInfoPlistPaths(macosOnly)).toEqual(['App/Info.plist'])
+
+    const iosOnly: XcprojProject = {
+      'build-settings': { SDKROOT: 'iphoneos' },
+      targets: [{ name: 'App', 'product-type': 'application', 'build-settings': { INFOPLIST_FILE: 'App/Info.plist' } }],
+    }
+    expect(findMacOsAppInfoPlistPaths(iosOnly)).toEqual([])
   })
 })

@@ -1,5 +1,7 @@
 import 'wxt'
 import fs from 'node:fs/promises'
+import path from 'node:path'
+import { parseManifestMessageKey, resolveLocalizedAppName, sanitizeAppName } from '@extport/safari-xcode'
 import { addViteConfig, addWxtPlugin, defineWxtModule } from 'wxt/modules'
 import { convertToXcodeProject, type SafariProjectType } from './safari-xcode'
 import { generateProjectConfig, loadProjectConfig, saveProjectConfig } from './project-config'
@@ -119,6 +121,37 @@ export function mergeDataCollectionPermissions(manifest: Record<string, unknown>
   dcp.optional = [...optional]
 }
 
+/**
+ * Resolves the Xcode project / host app folder name from `manifest.name`
+ * (expanding `__MSG_<key>__` placeholders against `_locales/`), falling back
+ * to `package.json`'s `name` when `manifest.name` is unset. Returns `undefined`
+ * when a `__MSG_*__` placeholder cannot be resolved so we never write a literal
+ * `.output/__MSG_...__` path into `extport.config.json`.
+ */
+export async function resolveProjectName(options: {
+  manifestName?: string
+  defaultLocale?: string
+  localesDirs: readonly string[]
+  packageName?: string
+}): Promise<string | undefined> {
+  const rawManifest = options.manifestName?.trim()
+  const fallback = options.packageName?.trim()
+    ? sanitizeAppName(options.packageName, 'Safari Extension')
+    : 'Safari Extension'
+  if (rawManifest) {
+    if (parseManifestMessageKey(rawManifest)) {
+      for (const localesDir of options.localesDirs) {
+        const resolved = await resolveLocalizedAppName(localesDir, rawManifest, options.defaultLocale)
+        if (resolved) return sanitizeAppName(resolved, fallback)
+      }
+      return undefined
+    }
+    return sanitizeAppName(rawManifest, fallback)
+  }
+  const rawPackage = options.packageName?.trim()
+  return rawPackage ? sanitizeAppName(rawPackage, 'Safari Extension') : undefined
+}
+
 export default defineWxtModule<ExtportWxtOptions>({
   name: 'extport',
   configKey: 'extport',
@@ -130,14 +163,20 @@ export default defineWxtModule<ExtportWxtOptions>({
     // Authored values win; everything else (CLI-written history)
     // passes through. projectPath is the one exception — see below.
     // wxt resolves `manifest` per browser before modules run, so this is
-    // already the Safari-specific name on a safari build — which is exactly
-    // what the converter names the Xcode project directory.
-    const projectName =
-      wxt.config.manifest.name ??
-      (await fs
-        .readFile(`${wxt.config.root}/package.json`, 'utf-8')
-        .then((data) => JSON.parse(data).name as string | undefined)
-        .catch(() => undefined))
+    // already the Safari-specific name on a safari build (expanding any
+    // `__MSG_*__` placeholder from `_locales/`) — matching what the converter
+    // names the Xcode project directory.
+    const packageName = await fs
+      .readFile(`${wxt.config.root}/package.json`, 'utf-8')
+      .then((data) => JSON.parse(data).name as string | undefined)
+      .catch(() => undefined)
+    const publicDir = wxt.config.publicDir ?? path.join(wxt.config.root, 'public')
+    let projectName = await resolveProjectName({
+      manifestName: wxt.config.manifest.name,
+      defaultLocale: wxt.config.manifest.default_locale,
+      localesDirs: [path.join(publicDir, '_locales')],
+      packageName,
+    })
     const outputPath = projectName ? `.output/${projectName}` : undefined
 
     if (extension || safari) {
@@ -152,7 +191,7 @@ export default defineWxtModule<ExtportWxtOptions>({
               // would record a directory that never gets created — leaving
               // `extport safari-build` pointed at nothing. Omitting it here
               // preserves whatever a previous safari run wrote.
-              ...(wxt.config.browser === 'safari' ? { projectPath: outputPath } : {}),
+              ...(wxt.config.browser === 'safari' && outputPath ? { projectPath: outputPath } : {}),
               teamId: safari.developmentTeam,
               issuerId: safari.issuerId,
               keyId: safari.keyId,
@@ -203,11 +242,18 @@ export default defineWxtModule<ExtportWxtOptions>({
 
     const { appCategory, bundleIdentifier, developmentTeam } = safari
     if (!appCategory || !bundleIdentifier) {
-      wxt.logger.warn('@extport/wxt is not configured properly. Please provide appCategory and bundleIdentifier under the "extport.safari" key.')
+      wxt.logger.warn(
+        '@extport/wxt is not configured properly. Please provide appCategory and bundleIdentifier under the "extport.safari" key.',
+      )
       return
     }
-    if (!projectName) {
-      wxt.logger.warn('@extport/wxt: cannot name the Xcode project — set `manifest.name` in wxt.config.ts, or "name" in package.json.')
+    const isDeferredLocalizedName = Boolean(
+      wxt.config.manifest.name && parseManifestMessageKey(wxt.config.manifest.name),
+    )
+    if (!projectName && !isDeferredLocalizedName) {
+      wxt.logger.warn(
+        '@extport/wxt: cannot name the Xcode project — set `manifest.name` in wxt.config.ts, or "name" in package.json.',
+      )
       return
     }
 
@@ -228,6 +274,37 @@ export default defineWxtModule<ExtportWxtOptions>({
         const error = new Error('Safari Xcode conversion requires macOS.')
         wxt.logger.error('Safari Xcode conversion is only supported on macOS.', error)
         throw error
+      }
+
+      // If `_locales/` was generated during the build (not present in `publicDir` at setup time),
+      // resolve `manifest.name` now against the built output and sync `extport.config.json`.
+      if (!projectName) {
+        const builtLocalesDir = path.join(wxt.config.root, `.output/safari-mv${wxt.config.manifestVersion}`, '_locales')
+        projectName = await resolveProjectName({
+          manifestName: wxt.config.manifest.name,
+          defaultLocale: wxt.config.manifest.default_locale,
+          localesDirs: [builtLocalesDir, path.join(publicDir, '_locales')],
+          packageName,
+        })
+        if (!projectName) {
+          throw new Error(
+            `@extport/wxt: could not resolve localized manifest.name "${wxt.config.manifest.name}" from _locales/messages.json.`,
+          )
+        }
+        const existing = await loadProjectConfig(wxt.config.root)
+        const { config, changed } = generateProjectConfig(existing, {
+          extension,
+          safari: {
+            projectPath: `.output/${projectName}`,
+            teamId: safari.developmentTeam,
+            issuerId: safari.issuerId,
+            keyId: safari.keyId,
+          },
+        })
+        if (changed) {
+          await saveProjectConfig(config, wxt.config.root)
+          wxt.logger.info('Regenerated extport.config.json from wxt.config.ts.')
+        }
       }
 
       wxt.logger.info('Converting Safari extension to Xcode project...')

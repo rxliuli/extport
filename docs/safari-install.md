@@ -73,7 +73,7 @@ ExtensionMeta
   ▼ 3. Discover signing identity from Keychain (auto / prompt if multiple / fallback)
 SigningSelection
   │
-  ▼ 4. Convert via shared @extport/safari-xcode (converter + pbxproj/xcproj patch + setup page)
+  ▼ 4. Convert via shared @extport/safari-xcode (converter + xcproj/lproj patch + localized setup page)
 temp .xcodeproj (optionally copied to --keep-project)
   │
   ▼ 5. Build & sign via xcodebuild (platform-specific signing rules)
@@ -180,8 +180,9 @@ packages/safari-xcode/
   package.json          # "name": "@extport/safari-xcode", "private": true, "license": "MIT"
   src/
     index.ts            # public exports
-    safari-xcode.ts     # generic convertExtensionToXcodeProject() + pbxproj patching
-    safari-xcproj.ts    # Xcode 27.2 JSON project.xcproj patching
+    safari-xcode.ts     # generic convertExtensionToXcodeProject() + Xcode 27.2+ validation
+    safari-xcproj.ts    # Xcode 27.2+ JSON project.xcproj settings & localization patching
+    safari-i18n.ts      # 36 Apple Safari locales, _locales/ & __MSG_*__ resolution, InfoPlist.strings
     safari-setup-page.ts
     exec.ts
 ```

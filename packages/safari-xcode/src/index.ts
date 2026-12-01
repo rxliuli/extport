@@ -1,16 +1,25 @@
 export {
-  applyBundleIds,
+  assertSupportedXcprojFormat,
   convertExtensionToXcodeProject,
   parseProjectVersion,
-  readPbxObjects,
-  resolveBundleIds,
   type ConvertExtensionToXcodeProjectOptions,
   type ConvertedXcodeProject,
-  type PbxObject,
   type SafariProjectType,
 } from './safari-xcode'
-export { parseXcproj, patchXcproj, serializeXcproj, type XcprojProject, type XcprojSettings } from './safari-xcproj'
 export {
+  findMacOsAppInfoPlistPaths,
+  parseXcproj,
+  patchXcproj,
+  patchXcprojLocalizations,
+  serializeXcproj,
+  type XcprojLocalizationOptions,
+  type XcprojNode,
+  type XcprojProject,
+  type XcprojSettings,
+  type XcprojTarget,
+} from './safari-xcproj'
+export {
+  patchViewControllerSwift,
   resizeMacWindow,
   resolveAppPaths,
   setupPageCss,
@@ -18,5 +27,21 @@ export {
   setupPageScript,
   writeSetupPage,
   type SetupPageHtmlOptions,
+  type SetupPageScriptOptions,
   type WriteSetupPageOptions,
 } from './safari-setup-page'
+export {
+  SETUP_GUIDE_COPY,
+  SUPPORTED_APPLE_LOCALES,
+  formatInfoPlistStrings,
+  inspectExtensionLocales,
+  mapWebExtLocaleToApple,
+  parseManifestMessageKey,
+  readLocaleMessage,
+  resolveGuideLocale,
+  resolveLocalizedAppName,
+  sanitizeAppName,
+  type AppleLocale,
+  type ExtensionLocalizationInfo,
+  type SetupGuideCopy,
+} from './safari-i18n'

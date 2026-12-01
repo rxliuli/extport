@@ -1,3 +1,5 @@
+import type { AppleLocale } from './safari-i18n'
+
 /**
  * Xcode 27.2's JSON project format (`project.xcproj`), which new projects —
  * including the ones `safari-web-extension-converter` generates — use in
@@ -12,7 +14,16 @@
 type BuildSettingValue = string | string[]
 type BuildSettings = Record<string, BuildSettingValue>
 
-interface XcprojTarget {
+export interface XcprojNode {
+  kind?: string
+  name?: string
+  path?: string
+  'target-membership'?: unknown[]
+  children?: XcprojNode[]
+  [key: string]: unknown
+}
+
+export interface XcprojTarget {
   name?: string
   'product-type'?: string
   'build-settings'?: BuildSettings
@@ -20,6 +31,11 @@ interface XcprojTarget {
 }
 
 export interface XcprojProject {
+  localizations?: {
+    development?: string
+    supported?: string[]
+  }
+  files?: XcprojNode[]
   targets?: XcprojTarget[]
   'build-settings'?: BuildSettings
   [key: string]: unknown
@@ -33,6 +49,17 @@ export interface XcprojSettings {
   version: string
   /** The build number derived from it. */
   projectVersion: number
+}
+
+export interface XcprojLocalizationOptions {
+  /** Apple `.lproj` identifiers matching the extension's `_locales/`. */
+  locales: readonly AppleLocale[]
+  /** Apple development language (defaults to `'en'`). */
+  developmentLocale?: AppleLocale
+  /** Ensure `Script.js` is registered in the host app's `Resources` group (needed for `--ios-only`). */
+  includeScriptJs?: boolean
+  /** Register `InfoPlist.strings` variant group for localized app display names. */
+  includeInfoPlistStrings?: boolean
 }
 
 const PRODUCT_TYPE_APPLICATION = 'application'
@@ -92,14 +119,13 @@ function sorted(settings: BuildSettings): BuildSettings {
 }
 
 /**
- * Apply to a parsed project what `updateProjectConfig` does to a pbxproj:
- * version and build number on every app and extension target, the store
+ * Apply version and build number on every app and extension target, store
  * metadata on the apps, the app's bundle id with its extension's derived from
  * it, and the category and team project-wide.
  *
- * The bundle ids are set rather than trusted for the same reason as in the
- * pbxproj path — the converter does not reliably honour `--bundle-identifier`,
- * and an extension whose id isn't prefixed with its app's won't build.
+ * The bundle ids are set rather than trusted because the converter does not
+ * reliably honour `--bundle-identifier`, and an extension whose id isn't
+ * prefixed with its app's won't build.
  */
 export function patchXcproj(project: XcprojProject, settings: XcprojSettings): XcprojProject {
   for (const target of project.targets ?? []) {
@@ -128,4 +154,92 @@ export function patchXcproj(project: XcprojProject, settings: XcprojSettings): X
   project['build-settings'] = sorted(build)
 
   return project
+}
+
+function findVariantGroupWithParent(
+  nodes: XcprojNode[] | undefined,
+  variantName: string,
+): { parentChildren: XcprojNode[]; variant: XcprojNode } | undefined {
+  if (!nodes) return undefined
+  for (const node of nodes) {
+    if (node.kind === 'variant-group' && node.name === variantName) {
+      return { parentChildren: nodes, variant: node }
+    }
+    const found = findVariantGroupWithParent(node.children, variantName)
+    if (found) return found
+  }
+  return undefined
+}
+
+/**
+ * Registers supported `.lproj` localizations, localized `Main.html` variants,
+ * optional `InfoPlist.strings` variants (for localized host-app display names),
+ * and ensures `Script.js` is bundled even on `--ios-only` projects.
+ */
+export function patchXcprojLocalizations(project: XcprojProject, options: XcprojLocalizationOptions): XcprojProject {
+  const existing = project.localizations?.supported ?? ['Base']
+  const supported = Array.from(new Set(['Base', ...existing, ...options.locales]))
+  project.localizations = {
+    development: options.developmentLocale ?? project.localizations?.development ?? 'en',
+    supported,
+  }
+
+  const found = findVariantGroupWithParent(project.files, 'Main.html')
+  if (!found) return project
+
+  const { parentChildren, variant: mainHtmlGroup } = found
+  mainHtmlGroup.children = [
+    { path: 'Base.lproj/Main.html' },
+    ...options.locales.map((locale) => ({ path: `${locale}.lproj/Main.html` })),
+  ]
+
+  const resourceTargets = Array.isArray(mainHtmlGroup['target-membership'])
+    ? [...mainHtmlGroup['target-membership']]
+    : []
+
+  if (options.includeScriptJs && resourceTargets.length > 0) {
+    const hasScript = parentChildren.some((node) => node.path === 'Script.js')
+    if (!hasScript) {
+      parentChildren.push({
+        path: 'Script.js',
+        'target-membership': resourceTargets,
+      })
+    }
+  }
+
+  if (options.includeInfoPlistStrings && resourceTargets.length > 0) {
+    const infoPlistChildren = options.locales.map((locale) => ({ path: `${locale}.lproj/InfoPlist.strings` }))
+    const existingInfoPlist = parentChildren.find(
+      (node) => node.kind === 'variant-group' && node.name === 'InfoPlist.strings',
+    )
+    if (existingInfoPlist) {
+      existingInfoPlist.children = infoPlistChildren
+      existingInfoPlist['target-membership'] = resourceTargets
+    } else {
+      parentChildren.push({
+        kind: 'variant-group',
+        name: 'InfoPlist.strings',
+        'target-membership': resourceTargets,
+        children: infoPlistChildren,
+      })
+    }
+  }
+
+  return project
+}
+
+/** Returns relative `INFOPLIST_FILE` paths for all macOS `application` targets in the project. */
+export function findMacOsAppInfoPlistPaths(project: XcprojProject): string[] {
+  const projectSdk = project['build-settings']?.SDKROOT
+  const paths: string[] = []
+  for (const target of project.targets ?? []) {
+    if (target['product-type'] !== PRODUCT_TYPE_APPLICATION) continue
+    const sdk = target['build-settings']?.SDKROOT ?? projectSdk
+    if (sdk !== 'macosx') continue
+    const plistPath = target['build-settings']?.INFOPLIST_FILE
+    if (typeof plistPath === 'string' && plistPath.trim()) {
+      paths.push(plistPath)
+    }
+  }
+  return paths
 }
