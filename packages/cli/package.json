@@ -1,6 +1,6 @@
 {
   "name": "@extport/cli",
-  "version": "0.0.17",
+  "version": "0.0.18",
   "description": "CLI for the extport extension publishing platform",
   "license": "MIT",
   "type": "module",
