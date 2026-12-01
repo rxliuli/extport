@@ -1,11 +1,21 @@
 export {
-  assertSupportedXcprojFormat,
   convertExtensionToXcodeProject,
   parseProjectVersion,
   type ConvertExtensionToXcodeProjectOptions,
   type ConvertedXcodeProject,
   type SafariProjectType,
 } from './safari-xcode'
+export {
+  applyBundleIds,
+  findMacOsAppInfoPlistPathsInPbx,
+  patchPbxprojLocalizations,
+  patchPbxprojSettings,
+  readPbxDocument,
+  readPbxObjects,
+  resolveBundleIds,
+  type PbxDocument,
+  type PbxObject,
+} from './safari-pbxproj'
 export {
   findMacOsAppInfoPlistPaths,
   parseXcproj,

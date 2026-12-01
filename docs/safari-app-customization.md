@@ -146,14 +146,14 @@ badge, four steps and the button, with no hand-patching anywhere.
 
 ## Notes if you work on this again
 
-- **Requires Xcode 27.2+ (`project.xcproj`).** Xcode 27.2 and later generate
-  new projects in the JSON `project.xcproj` format, which allows reliable
-  structural patching of build settings, `.lproj` localizations, `InfoPlist.strings`
-  variant groups, and `--ios-only` `Script.js` resources without hand-generating
-  OpenStep UUIDs. `assertSupportedXcprojFormat` fails loudly with the detected
-  Xcode version if an older Xcode produces a legacy `project.pbxproj`.
-  Xcode writes `project.xcproj` with trailing commas, which `JSON.parse` rejects,
-  hence `parseXcproj`; it reads the strict JSON we write back without complaint.
+- **Dual project-format support (`project.xcproj` and `project.pbxproj`).**
+  Xcode 27.2+ generates new projects in JSON (`project.xcproj`), while earlier
+  Xcode releases (including Xcode 27.1 on GitHub's `xcode-27` runner image)
+  write OpenStep `project.pbxproj`. `safari-xcode.ts` detects which file the
+  converter produced and patches settings, `.lproj` localizations,
+  `InfoPlist.strings` variant groups, and `--ios-only` `Script.js` resources
+  identically across both formats (`safari-xcproj.ts` for JSON, `safari-pbxproj.ts`
+  reading structure via `plutil -convert json` and patching by 24-hex object ID).
 - **Bundle ids can't be told apart by their strings.** The converter does
   not reliably honour `--bundle-identifier`: it renames targets after the
   *project*, and which ones it mangles varies by Xcode version and by the

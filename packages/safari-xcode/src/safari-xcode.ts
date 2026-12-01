@@ -1,7 +1,13 @@
 import fs from 'node:fs/promises'
 import path from 'node:path'
-import { capture, run } from './exec'
+import { run } from './exec'
 import { inspectExtensionLocales, parseManifestMessageKey, sanitizeAppName } from './safari-i18n'
+import {
+  findMacOsAppInfoPlistPathsInPbx,
+  patchPbxprojLocalizations,
+  patchPbxprojSettings,
+  readPbxDocument,
+} from './safari-pbxproj'
 import { writeSetupPage } from './safari-setup-page'
 import {
   findMacOsAppInfoPlistPaths,
@@ -9,7 +15,6 @@ import {
   patchXcproj,
   patchXcprojLocalizations,
   serializeXcproj,
-  type XcprojProject,
 } from './safari-xcproj'
 
 export type SafariProjectType = 'macos' | 'ios' | 'both'
@@ -51,39 +56,6 @@ async function exists(file: string): Promise<boolean> {
   )
 }
 
-async function readXcodeVersion(): Promise<string | undefined> {
-  try {
-    const out = await capture('xcodebuild', ['-version'])
-    const firstLine = out.split(/\r?\n/)[0]?.trim()
-    return firstLine || undefined
-  } catch {
-    return undefined
-  }
-}
-
-/**
- * Verifies the generated `.xcodeproj` uses Xcode 27.2+'s JSON `project.xcproj`
- * format. Fails loudly with an actionable message if an older Xcode generated a
- * legacy OpenStep `project.pbxproj` instead.
- */
-export async function assertSupportedXcprojFormat(
-  xcodeprojPath: string,
-  detectXcodeVersion: () => Promise<string | undefined> = readXcodeVersion,
-): Promise<string> {
-  const xcprojPath = path.join(xcodeprojPath, 'project.xcproj')
-  if (await exists(xcprojPath)) return xcprojPath
-
-  const xcodeVersion = await detectXcodeVersion()
-  const versionDetail = xcodeVersion ? ` (detected ${xcodeVersion})` : ''
-  const pbxprojPath = path.join(xcodeprojPath, 'project.pbxproj')
-  if (await exists(pbxprojPath)) {
-    throw new Error(
-      `Xcode 27.2+ is required (JSON project.xcproj format), but safari-web-extension-converter generated a legacy project.pbxproj${versionDetail}. Upgrade Xcode to 27.2 or newer and retry.`,
-    )
-  }
-  throw new Error(`Could not find project.xcproj in ${xcodeprojPath}${versionDetail}.`)
-}
-
 /**
  * Locate the generated `<Name>/<Name>.xcodeproj` inside `outputDir`. Prefers
  * the expected `projectName` directory and falls back to scanning `outputDir`
@@ -115,10 +87,10 @@ async function locateGeneratedProject(outputDir: string, expectedName: string): 
 }
 
 /**
- * Runs `xcrun safari-web-extension-converter`, validates Xcode 27.2+
- * `project.xcproj` format, patches build settings and localizations (`.lproj`,
- * `InfoPlist.strings`, unified `Script.js`), and installs the localized setup
- * guide across macOS and iOS.
+ * Runs `xcrun safari-web-extension-converter`, patches build settings and
+ * localizations (`.lproj`, `InfoPlist.strings`, unified `Script.js`) across
+ * both Xcode 27.2+ JSON `project.xcproj` and OpenStep `project.pbxproj`, and
+ * installs the 36-language setup guide across macOS and iOS.
  */
 export async function convertExtensionToXcodeProject(
   opts: ConvertExtensionToXcodeProjectOptions,
@@ -153,24 +125,27 @@ export async function convertExtensionToXcodeProject(
   const located = await locateGeneratedProject(resolvedOutputDir, resolvedAppName)
   const hasLocalizedNames = i18n.isLocalizedName && Object.keys(i18n.localizedNames).length > 0
 
-  const xcprojPath = await assertSupportedXcprojFormat(located.xcodeprojPath)
-  const project = parseXcproj(await fs.readFile(xcprojPath, 'utf-8'))
-  patchXcproj(project, {
+  const projectSettings = {
     appCategory: opts.appCategory,
     bundleIdentifier: opts.bundleIdentifier,
     developmentTeam: opts.developmentTeam,
     version: opts.version,
     projectVersion: parseProjectVersion(opts.version),
-  })
-  patchXcprojLocalizations(project, {
+  }
+  const localizationOptions = {
     locales: i18n.locales,
     developmentLocale: i18n.developmentLocale,
     includeScriptJs: true,
     includeInfoPlistStrings: hasLocalizedNames,
-  })
-  await fs.writeFile(xcprojPath, serializeXcproj(project))
+  }
 
-  await updateInfoPlist(located.projectDir, project, { hasLocalizedDisplayName: hasLocalizedNames })
+  const macosAppInfoPlists = await updateProjectConfig({
+    xcodeprojPath: located.xcodeprojPath,
+    settings: projectSettings,
+    localization: localizationOptions,
+  })
+
+  await updateInfoPlist(located.projectDir, macosAppInfoPlists, { hasLocalizedDisplayName: hasLocalizedNames })
 
   // Cosmetic: a failure here must not fail an otherwise good build.
   const wrote = await writeSetupPage({
@@ -187,15 +162,58 @@ export async function convertExtensionToXcodeProject(
   return located
 }
 
+/**
+ * Patches either Xcode 27.2+'s JSON `project.xcproj` or earlier Xcode's
+ * OpenStep `project.pbxproj` (e.g. Xcode 16–27.1, including GitHub's xcode-27
+ * runner image), returning the relative paths of macOS application `Info.plist`
+ * files.
+ */
+async function updateProjectConfig(options: {
+  xcodeprojPath: string
+  settings: {
+    appCategory: string
+    bundleIdentifier: string
+    developmentTeam?: string
+    version: string
+    projectVersion: number
+  }
+  localization: {
+    locales: readonly import('./safari-i18n').AppleLocale[]
+    developmentLocale: import('./safari-i18n').AppleLocale
+    includeScriptJs: boolean
+    includeInfoPlistStrings: boolean
+  }
+}): Promise<string[]> {
+  const xcprojPath = path.join(options.xcodeprojPath, 'project.xcproj')
+  if (await exists(xcprojPath)) {
+    const project = parseXcproj(await fs.readFile(xcprojPath, 'utf-8'))
+    patchXcproj(project, options.settings)
+    patchXcprojLocalizations(project, options.localization)
+    await fs.writeFile(xcprojPath, serializeXcproj(project))
+    return findMacOsAppInfoPlistPaths(project)
+  }
+
+  const pbxprojPath = path.join(options.xcodeprojPath, 'project.pbxproj')
+  if (!(await exists(pbxprojPath))) {
+    throw new Error(`Could not find project.xcproj or project.pbxproj in ${options.xcodeprojPath}.`)
+  }
+
+  const content = await fs.readFile(pbxprojPath, 'utf-8')
+  const doc = await readPbxDocument(pbxprojPath)
+  const objects = doc.objects ?? {}
+  let next = patchPbxprojSettings(content, objects, options.settings)
+  next = patchPbxprojLocalizations(next, objects, options.localization)
+  await fs.writeFile(pbxprojPath, next)
+  return findMacOsAppInfoPlistPathsInPbx(objects)
+}
+
 async function updateInfoPlist(
   projectDir: string,
-  project: XcprojProject,
+  macosAppInfoPlists: readonly string[],
   options: { hasLocalizedDisplayName: boolean },
 ): Promise<void> {
-  const macosAppPlists = new Set(
-    options.hasLocalizedDisplayName
-      ? findMacOsAppInfoPlistPaths(project).map((rel) => path.resolve(projectDir, rel))
-      : [],
+  const macosAppPlistSet = new Set(
+    options.hasLocalizedDisplayName ? macosAppInfoPlists.map((rel) => path.resolve(projectDir, rel)) : [],
   )
 
   const files = await findPlistFiles(projectDir)
@@ -213,7 +231,7 @@ async function updateInfoPlist(
 
     // macOS Finder only displays localized app names from InfoPlist.strings when
     // LSHasLocalizedDisplayName is true in the macOS app target's Info.plist.
-    if (macosAppPlists.has(path.resolve(file)) && !content.includes('<key>LSHasLocalizedDisplayName</key>')) {
+    if (macosAppPlistSet.has(path.resolve(file)) && !content.includes('<key>LSHasLocalizedDisplayName</key>')) {
       content = content.replaceAll(
         '</dict>\n</plist>',
         '\t<key>LSHasLocalizedDisplayName</key>\n\t<true/>\n</dict>\n</plist>',
