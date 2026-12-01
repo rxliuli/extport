@@ -5,14 +5,14 @@ description: Sell one-time activation codes with zero backend — connect Stripe
 
 Licensing is built for **standalone browser extensions with no backend**. Connect your Stripe account once via Stripe
 Connect, create a one-time plan, link your "Buy Pro" button to extport's hosted checkout URL, and verify activation
-codes (`XXXX-XXXX-XXXX-XXXX`) directly from your extension with [`@extport/sdk`](/sdk/).
+codes (`XXXX-XXXX-XXXX-XXXX`) directly from your extension with [`@extport/sdk`](/docs/sdk/).
 
 No manual Restricted Keys, no manual webhooks, and no server to maintain — payments settle straight into your Stripe
 account while extport handles fulfillment, emails, device seat limits, and the buyer portal.
 
 :::note[Selling recurring subscriptions with user accounts?]
 If your extension has its own backend and user accounts and you want monthly/yearly billing instead of activation codes,
-see [Subscriptions](/subscriptions/). Each extension chooses one billing mode (`license` or `subscription`), locked once
+see [Subscriptions](/docs/subscriptions/). Each extension chooses one billing mode (`license` or `subscription`), locked once
 you create its first plan, license, or subscription.
 :::
 
@@ -27,7 +27,7 @@ This uses Stripe Connect Standard OAuth2:
   automatically by extport's platform Connect webhook — nothing to configure in Stripe Workbench.
 - A connected Stripe account is required before you can enable licensing on an extension.
 
-![Settings → Stripe showing a connected Stripe account via Stripe Connect and the Buyer support link field](../../assets/screenshots/dashboard-settings-stripe.png)
+![Settings → Stripe showing a connected Stripe account via Stripe Connect and the Buyer support link field](../../../assets/screenshots/dashboard-settings-stripe.png)
 
 ## 2. Enable licensing and create a plan
 
@@ -48,11 +48,11 @@ Price** synced automatically to your connected Stripe account:
 Activation codes verify against your **extension's id** (`ext_…`), which never changes — renaming the extension is
 cosmetic and never breaks verification.
 
-![An extension's Licensing tab showing a synced Pro plan, Disable/Edit actions, and issued licenses with Devices inspection](../../assets/screenshots/dashboard-extension-licensing.png)
+![An extension's Licensing tab showing a synced Pro plan, Disable/Edit actions, and issued licenses with Devices inspection](../../../assets/screenshots/dashboard-extension-licensing.png)
 
 ## 3. Wire up your extension with WXT & `@extport/sdk`
 
-Pair [`@extport/wxt`](/wxt/) with [`@extport/sdk`](/sdk/) so `extensionId` injects automatically into every entrypoint:
+Pair [`@extport/wxt`](/docs/wxt/) with [`@extport/sdk`](/docs/sdk/) so `extensionId` injects automatically into every entrypoint:
 
 ```sh
 pnpm add @extport/sdk

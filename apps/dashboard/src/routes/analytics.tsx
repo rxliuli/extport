@@ -61,7 +61,7 @@ function AnalyticsPage() {
         <EmptyBox title="No analytics yet">
           Counting starts once a release enables analytics via{' '}
           <a
-            href="https://docs.extport.dev/analytics/"
+            href="https://extport.dev/docs/analytics/"
             target="_blank"
             rel="noreferrer"
             className="underline underline-offset-4 hover:text-foreground"
@@ -70,7 +70,7 @@ function AnalyticsPage() {
           </a>{' '}
           (or{' '}
           <a
-            href="https://docs.extport.dev/sdk/analytics/"
+            href="https://extport.dev/docs/sdk/analytics/"
             target="_blank"
             rel="noreferrer"
             className="underline underline-offset-4 hover:text-foreground"

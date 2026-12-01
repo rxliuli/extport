@@ -143,7 +143,7 @@ export const OPENAPI_DOCUMENTATION: OpenApiDocumentation = {
 api.get('/openapi.json', openAPIRouteHandler(api, { documentation: OPENAPI_DOCUMENTATION }))
 
 // Offline, runtime-independent re-generation of the OpenAPI spec — used by the
-// docs site (apps/docs/scripts/generate-openapi.ts). Defined here rather than
+// site (apps/site/scripts/generate-openapi.ts). Defined here rather than
 // in the docs package so it runs against the same hono-openapi instance whose
 // describeRoute/validator metadata was attached to `api`; importing
 // `generateSpecs` from a second copy (as docs would) breaks the shared

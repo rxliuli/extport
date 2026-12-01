@@ -26,7 +26,7 @@ function PublishingPage() {
         <p className="text-sm text-muted-foreground">
           Haven't pushed a build yet?{' '}
           <a
-            href="https://docs.extport.dev/getting-started/"
+            href="https://extport.dev/docs/getting-started/"
             target="_blank"
             rel="noreferrer"
             className="underline underline-offset-4 hover:text-foreground"

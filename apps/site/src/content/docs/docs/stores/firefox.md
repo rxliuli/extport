@@ -18,7 +18,7 @@ Under **Settings → Store credentials → Firefox**, extport asks for:
 If you don't already have API keys, generate a new key pair from the [Developer Hub](https://addons.mozilla.org/en-US/developers/addon/api/key/) —
 regenerating invalidates the previous secret, so rotate the credential in extport's Settings right after.
 
-![The Manage API Keys page in the AMO Developer Hub, showing the JWT issuer and JWT secret fields](../../../assets/screenshots/firefox-api-keys.png)
+![The Manage API Keys page in the AMO Developer Hub, showing the JWT issuer and JWT secret fields](../../../../assets/screenshots/firefox-api-keys.png)
 
 ## Store item id
 
@@ -34,4 +34,4 @@ whole listing URL into the dashboard's store item id field also works — it ext
 AMO requires the original, unminified source alongside a minified/bundled submission. In a WXT project, running
 `pnpm zip:firefox` automatically produces `.output/{name}-{version}-sources.zip`, which `extport push` and
 `extport-dev/actions/push@v1` pick up with zero extra flags. Outside WXT, pass `--source-zip path/to/sources.zip`
-alongside `--store firefox` — see [Publishing](/publishing/) for the push command shape.
+alongside `--store firefox` — see [Publishing](/docs/publishing/) for the push command shape.

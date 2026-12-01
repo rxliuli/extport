@@ -3,7 +3,7 @@ title: Publishing
 description: Add store credentials, connect your first target (Firefox recommended), and push a WXT build.
 ---
 
-Once you've [signed in and wired up your WXT project](/getting-started/), connect your extension to the stores you
+Once you've [signed in and wired up your WXT project](/docs/getting-started/), connect your extension to the stores you
 publish to and push a build.
 
 The examples on this page and the store pages all use one real, published extension — [Redirector](https://store.rxliuli.com/extensions/redirector/),
@@ -12,7 +12,7 @@ which ships on all four stores — so every id shown is something you can look u
 :::tip[Start with Firefox for the fastest first push]
 If you publish to Firefox (AMO), connect it first: setup takes ~30 seconds (just copy a JWT issuer & secret from AMO
 Developer Hub) and AMO gives extport full review-status tracking. If you only ship on Chrome today, jump straight to
-the [Chrome](/stores/chrome/) guide.
+the [Chrome](/docs/stores/chrome/) guide.
 :::
 
 ## 1. Add your store credentials
@@ -20,14 +20,14 @@ the [Chrome](/stores/chrome/) guide.
 Under [**Settings → Store credentials**](https://dash.extport.dev/settings#store-credentials), add a credential for each store you publish to. Each row shows the store,
 a label, the last four characters of the credential, and whether it verified successfully:
 
-![The Store credentials list, showing one row each for Safari, Edge, Firefox, and Chrome with their status](../../assets/screenshots/dashboard-store-credentials.png)
+![The Store credentials list, showing one row each for Safari, Edge, Firefox, and Chrome with their status](../../../assets/screenshots/dashboard-store-credentials.png)
 
 Pick the store you want to connect first — ordered below from quickest setup to most involved:
 
-- [**Firefox**](/stores/firefox/) — **recommended first stop**; 2 fields from AMO Developer Hub, full review tracking.
-- [**Chrome**](/stores/chrome/) — Google Cloud service account JSON + Publisher ID, full review tracking.
-- [**Edge**](/stores/edge/) — Client ID + API key from Partner Center (keys expire every 72 days; no store status API).
-- [**Safari**](/stores/safari/) — App Store Connect Admin API key + macOS signing certificate for CI builds.
+- [**Firefox**](/docs/stores/firefox/) — **recommended first stop**; 2 fields from AMO Developer Hub, full review tracking.
+- [**Chrome**](/docs/stores/chrome/) — Google Cloud service account JSON + Publisher ID, full review tracking.
+- [**Edge**](/docs/stores/edge/) — Client ID + API key from Partner Center (keys expire every 72 days; no store status API).
+- [**Safari**](/docs/stores/safari/) — App Store Connect Admin API key + macOS signing certificate for CI builds.
 
 When a key changes, use **Rotate…** from the credential's row menu instead of deleting and re-adding it — the
 credential keeps its id, so every store target using it keeps working, and you're only asked for the fields that
@@ -41,7 +41,7 @@ Starting with Firefox, Redirector's public AMO listing is
 `addons.mozilla.org/firefox/addon/redirector-url/` — its store item id is the `redirector-url` slug (pasting the full
 listing URL into the form extracts the slug automatically):
 
-![The "Add a store" dialog with Firefox selected and Redirector's real AMO slug filled in](../../assets/screenshots/dashboard-add-store-target.png)
+![The "Add a store" dialog with Firefox selected and Redirector's real AMO slug filled in](../../../assets/screenshots/dashboard-add-store-target.png)
 
 Repeat for Chrome, Edge, and Safari whenever you're ready — every store target under the same extension ships from one
 push.
@@ -51,7 +51,7 @@ push.
 Under [**Settings → API keys**](https://dash.extport.dev/settings#api-keys), name a key and click **Create**. The full value is shown exactly once — copy it
 immediately, since only the last four characters are shown afterward:
 
-![The API keys panel right after creating a key named "ci", showing the full sk_live_… value in a "copy now — shown once" banner](../../assets/screenshots/dashboard-api-keys.png)
+![The API keys panel right after creating a key named "ci", showing the full sk_live_… value in a "copy now — shown once" banner](../../../assets/screenshots/dashboard-api-keys.png)
 
 This is what GitHub Actions (and headless CI) use to push on your behalf — treat it like a password.
 
@@ -69,7 +69,7 @@ npx @extport/cli login   # once per machine — stores a key locally (bound to t
 npx @extport/cli push    # WXT project: zips, source zip, version, and extension id all inferred
 ```
 
-With [`@extport/wxt`](/wxt/) configured, `npx @extport/cli push` infers everything automatically:
+With [`@extport/wxt`](/docs/wxt/) configured, `npx @extport/cli push` infers everything automatically:
 
 - the extension id from `extport.config.json` (kept in sync by `@extport/wxt`),
 - each enabled store target's zip from `.output/{name}-{version}-{browser}.zip` (Edge falls back to the Chrome zip when no dedicated Edge zip exists),
@@ -113,7 +113,7 @@ independently:
 ```
 
 Edge and Safari follow the same pattern (`store: edge` falls back to the Chrome zip when no dedicated Edge build exists;
-`store: safari` registers the version only — no zip travels through extport, see the [Safari](/stores/safari/) page).
+`store: safari` registers the version only — no zip travels through extport, see the [Safari](/docs/stores/safari/) page).
 `extport init` scaffolds [the complete workflow below](#the-complete-release-workflow) so you never write it by hand.
 
 Every push is validated against its target store before it's accepted: a zip without a `manifest.json`, a manifest
@@ -284,8 +284,8 @@ jobs:
 | Secret | Used by | Where it comes from |
 | --- | --- | --- |
 | `EXTPORT_API_KEY` | every push step | [step 3](#3-get-an-api-key) above |
-| `APPLE_API_ISSUER`, `APPLE_API_KEY_ID`, `APPLE_API_KEY` | `safari-build` | App Store Connect API key — see [Safari](/stores/safari/) |
-| `APPLE_CERTIFICATE_BASE64`, `APPLE_CERTIFICATE_PASSWORD` | `safari-build` | your Apple Distribution certificate, exported as base64 `.p12` — see [Safari](/stores/safari/) |
+| `APPLE_API_ISSUER`, `APPLE_API_KEY_ID`, `APPLE_API_KEY` | `safari-build` | App Store Connect API key — see [Safari](/docs/stores/safari/) |
+| `APPLE_CERTIFICATE_BASE64`, `APPLE_CERTIFICATE_PASSWORD` | `safari-build` | your Apple Distribution certificate, exported as base64 `.p12` — see [Safari](/docs/stores/safari/) |
 
 ### Tailoring
 

@@ -5,7 +5,7 @@ description: Install counts, active users, and version adoption across every sto
 
 Analytics gives you the view no single store console can: weekly active users, installs, and version adoption
 **combined across Chrome, Firefox, Edge, and Safari** in one dashboard, instead of checking four consoles by hand.
-It's the same idea as [Publishing](/publishing/)'s one-dashboard-for-review-status, applied to usage.
+It's the same idea as [Publishing](/docs/publishing/)'s one-dashboard-for-review-status, applied to usage.
 
 The model in one sentence: your extension sends **one anonymous ping per install per day** — a random id, its
 version, and the browser's UI language — and extport derives everything else (browser, OS, country) from the
@@ -13,7 +13,7 @@ request itself, server-side.
 
 ## 1. Turn it on with WXT
 
-With [`@extport/wxt`](/wxt/) (recommended), install `@extport/sdk` and enable one flag:
+With [`@extport/wxt`](/docs/wxt/) (recommended), install `@extport/sdk` and enable one flag:
 
 ```sh
 pnpm add @extport/sdk
@@ -106,7 +106,7 @@ Open either the fleet-wide [**Analytics**](https://dash.extport.dev/analytics) p
 all-time installs, reporting extensions, and per-extension rankings across your entire fleet) or a single extension's
 **Analytics** tab. Every chart reads straight from the daily rollup:
 
-![The Analytics tab for Redirector, showing weekly-active-users/all-time-installs/latest-version-adoption stat cards, the per-store weekly actives chart, and the country/language/OS breakdown cards](../../assets/screenshots/dashboard-analytics.jpg)
+![The Analytics tab for Redirector, showing weekly-active-users/all-time-installs/latest-version-adoption stat cards, the per-store weekly actives chart, and the country/language/OS breakdown cards](../../../assets/screenshots/dashboard-analytics.jpg)
 
 - **Active users** — weekly actives (rolling 7 days, the same metric the Chrome Web Store console headlines), one
   line per store, so a review going sideways on one store or a release adopting slowly shows up as that store's line

@@ -341,7 +341,7 @@ function ExtensionsPage() {
                     Already published to the stores? Same thing — after creating it, paste the store listing URL when
                     connecting a store target. See the{' '}
                     <a
-                      href="https://docs.extport.dev/getting-started/"
+                      href="https://extport.dev/docs/getting-started/"
                       target="_blank"
                       rel="noreferrer"
                       className="underline underline-offset-4 hover:text-foreground"

@@ -187,7 +187,7 @@ async function submit(
   // endpoint to ask. The 10-day stale-review reminder (vs 3 elsewhere) is
   // the only backstop, and diagnosis means reading Partner Center's own
   // per-version status. Documented for tenants in
-  // apps/docs/src/content/docs/stores/edge.md, since the fix is theirs to
+  // apps/site/src/content/docs/docs/stores/edge.md, since the fix is theirs to
   // make: fill in the justification when a release adds a permission.
   console.log(`${tag} submission confirmed succeeded`)
   return { submitted: true }

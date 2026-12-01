@@ -51,7 +51,7 @@ npx @extport/cli push .output/my-extension-1.2.3-firefox.zip --store firefox
 
 In CI, use [extport-dev/actions](https://github.com/extport-dev/actions) — same operations as GitHub Actions steps, with version-change detection and store submission wired up.
 
-Docs: [docs.extport.dev](https://docs.extport.dev)
+Docs: [extport.dev/docs](https://extport.dev/docs/)
 
 ## License
 

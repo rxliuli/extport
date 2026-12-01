@@ -14,7 +14,7 @@ inside extport's native Buyer Portal.
 
 :::note[Building a standalone extension without a backend?]
 If you just want to sell one-time Pro upgrades without running a server or user login system, use
-[Licensing](/licensing/) instead — it requires zero backend code. Each extension chooses one billing mode
+[Licensing](/docs/licensing/) instead — it requires zero backend code. Each extension chooses one billing mode
 (`subscription` or `license`), locked once you create its first plan, subscription, or license.
 :::
 
@@ -30,7 +30,7 @@ This uses Stripe Connect Standard OAuth2:
   handled automatically by extport's platform Connect webhook — nothing to configure in Stripe Workbench.
 - A connected Stripe account is required before you can enable subscriptions on an extension.
 
-![Settings → Stripe showing a connected Stripe account via Stripe Connect and the Buyer support link field](../../assets/screenshots/dashboard-settings-stripe.png)
+![Settings → Stripe showing a connected Stripe account via Stripe Connect and the Buyer support link field](../../../assets/screenshots/dashboard-settings-stripe.png)
 
 ## 2. Enable subscriptions and create plans
 
@@ -125,7 +125,7 @@ Open the global [**Subscriptions**](https://dash.extport.dev/subscriptions) page
 normalized to monthly), **Active**, **Canceling**, and **Past due** KPIs, status filters, and email/user ID search across
 all extensions — or inspect a single extension's **Licensing** tab.
 
-![The global Subscriptions dashboard showing Est. MRR, Active, Canceling, and Past due KPIs alongside status filters and subscriber rows](../../assets/screenshots/dashboard-subscriptions.png)
+![The global Subscriptions dashboard showing Est. MRR, Active, Canceling, and Past due KPIs alongside status filters and subscriber rows](../../../assets/screenshots/dashboard-subscriptions.png)
 
 ## 5. Native Buyer Portal
 
@@ -141,7 +141,7 @@ required**:
 - Configure an optional help URL in [**Settings → Buyer support**](https://dash.extport.dev/settings#buyer-support) to
   surface your support link on every subscription card.
 
-![The self-serve Buyer Portal showing a recurring subscription with native Change plan, Cancel, and Invoices actions alongside a one-time license activation code](../../assets/screenshots/portal-buyer.png)
+![The self-serve Buyer Portal showing a recurring subscription with native Change plan, Cancel, and Invoices actions alongside a one-time license activation code](../../../assets/screenshots/portal-buyer.png)
 
 ## How the rest behaves
 

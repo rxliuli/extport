@@ -81,7 +81,7 @@ Requires **macOS** with **Xcode** installed from the [Mac App Store](https://app
 
 After a macOS install, the host app opens automatically with a setup guide — turn the extension on under **Safari → Settings → Extensions**. On iOS, enable it under **Settings → Apps → Safari → Extensions**.
 
-![Safari Extensions settings with New Tab Redirect installed and enabled](../../assets/screenshots/port-safari-extensions.png)
+![Safari Extensions settings with New Tab Redirect installed and enabled](../../../assets/screenshots/port-safari-extensions.png)
 
 ## Supported inputs
 
@@ -111,15 +111,15 @@ You don't need a paid $99/year Apple Developer membership to avoid Safari's unsi
 
 1. Open **Xcode → Settings → Apple Accounts** and click **Sign In…** with any free Apple Account.
 
-   ![Xcode Apple Accounts settings showing the Sign In button](../../assets/screenshots/port-safari-xcode-sign-in.jpg)
+   ![Xcode Apple Accounts settings showing the Sign In button](../../../assets/screenshots/port-safari-xcode-sign-in.jpg)
 
 2. Click into your **Personal Team** and select **Manage Certificates…**.
 
-   ![Xcode Personal Team settings showing the Manage Certificates button](../../assets/screenshots/port-safari-xcode-personal-team.jpg)
+   ![Xcode Personal Team settings showing the Manage Certificates button](../../../assets/screenshots/port-safari-xcode-personal-team.jpg)
 
 3. Click **`+`** in the bottom-left corner and choose **Apple Development** to mint your local certificate, then click **Done** and close Xcode.
 
-   ![Xcode Signing certificates dialog showing a newly created Apple Development certificate and the bottom-left plus button](../../assets/screenshots/port-safari-xcode-certificates.jpg)
+   ![Xcode Signing certificates dialog showing a newly created Apple Development certificate and the bottom-left plus button](../../../assets/screenshots/port-safari-xcode-certificates.jpg)
 
 :::note[iOS free-account limits]
 On **macOS**, a free Personal Team build has no embedded provisioning profile, no 7-day expiration, and needs no Safari Developer toggle. On **iOS**, Apple limits free accounts to 7-day installs and 3 active App IDs per 7 days (each Safari extension uses 2: host app + `.appex`).
@@ -132,11 +132,11 @@ If you run `extport port safari` without any certificate in Keychain (or with `-
 
 1. Open **Safari → Settings → Advanced** and check **Show features for web developers**.
 
-   ![Safari Advanced settings with Show features for web developers checked](../../assets/screenshots/port-safari-advanced.jpg)
+   ![Safari Advanced settings with Show features for web developers checked](../../../assets/screenshots/port-safari-advanced.jpg)
 
 2. Open **Safari → Settings → Developer** and check **Allow unsigned extensions**. Safari resets this checkbox whenever you quit and reopen the browser.
 
-   ![Safari Developer settings with Allow unsigned extensions checked](../../assets/screenshots/port-safari-developer.jpg)
+   ![Safari Developer settings with Allow unsigned extensions checked](../../../assets/screenshots/port-safari-developer.jpg)
 
 3. Open **Safari → Settings → Extensions** and check the box next to your extension.
 
@@ -198,4 +198,4 @@ Verified on macOS 27.2 (Xcode 27.2 / Safari 27.2 `WKWebExtension` runtime, inclu
 
 ## Publishing to the App Store instead?
 
-`extport port safari` is for local personal installation on your own devices. When you're ready to ship your own extension to the Mac App Store and iOS App Store, see the [Safari publishing guide](/stores/safari/) (`extport safari-build`).
+`extport port safari` is for local personal installation on your own devices. When you're ready to ship your own extension to the Mac App Store and iOS App Store, see the [Safari publishing guide](/docs/stores/safari/) (`extport safari-build`).

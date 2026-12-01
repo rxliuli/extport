@@ -85,7 +85,7 @@ function Paywall() {
 
 > **Storage & migration:** `@extport/sdk` stores activation state in `browser.storage.local` (`extport-plan`) when available, so it works reliably across MV3 service workers, popups, options pages, and content scripts (requires the `storage` permission in `manifest.json`). Existing installs from older SDK versions are migrated lazily from `idb-keyval` on first read.
 
-Guide: [docs.extport.dev/licensing](https://docs.extport.dev/licensing/)
+Guide: [extport.dev/docs/licensing](https://extport.dev/docs/licensing/)
 
 ## Analytics
 
@@ -102,7 +102,7 @@ attachAnalytics({ extensionId: 'ext_…' })
 
 Firefox's built-in data-collection consent (`technicalAndInteraction`) is respected automatically. If you already use [`@wxt-dev/analytics`](https://wxt.dev/analytics.html#extport), extport is built in as `@wxt-dev/analytics/providers/extport`.
 
-Guide: [docs.extport.dev/analytics](https://docs.extport.dev/analytics/)
+Guide: [extport.dev/docs/analytics](https://extport.dev/docs/analytics/)
 
 ## Subpath exports
 

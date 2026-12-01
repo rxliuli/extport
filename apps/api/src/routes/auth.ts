@@ -157,7 +157,7 @@ auth.get('/github/callback', async (c) => {
     await createEmailNotifier(c.env).send({
       to: email,
       subject: 'Welcome to extport',
-      text: `Thanks for signing up for extport — your account is ready to use.\n\nThe quickest way in: https://docs.extport.dev/getting-started/\n\nQuestions, feedback, or something broken? Join our Discord — it's the fastest way to reach us:\n${DISCORD_INVITE_URL}\n\n— rxliuli`,
+      text: `Thanks for signing up for extport — your account is ready to use.\n\nThe quickest way in: https://extport.dev/docs/getting-started/\n\nQuestions, feedback, or something broken? Join our Discord — it's the fastest way to reach us:\n${DISCORD_INVITE_URL}\n\n— rxliuli`,
     })
   }
 

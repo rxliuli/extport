@@ -33,13 +33,13 @@ export default defineConfig({
 
 - **`extension`** — syncs the id into `extport.config.json` (the static file [`extport` CLI](https://www.npmjs.com/package/@extport/cli) and [extport-dev/actions](https://github.com/extport-dev/actions) read), injects `globalThis.__EXTPORT__.extensionId` into every entrypoint so [`@extport/sdk`](https://www.npmjs.com/package/@extport/sdk) resolves identity with zero hardcoding, and verifies at build time that `manifest.permissions` includes `'storage'` (used by `@extport/sdk` for both licensing and analytics).
 - **`analytics: true`** — attaches the daily ping to your background entrypoint and adds Firefox's `data_collection_permissions` (`technicalAndInteraction`) declaration to the manifest. Explicit opt-in; nothing is collected without it. Requires `@extport/sdk` as a dependency.
-- **`safari: { … }`** — on `wxt build -b safari` / `wxt zip -b safari`, converts the build output into a signed-ready Xcode project (`projectType`: `'macos' | 'ios' | 'both'`, default `'both'`, with a built-in setup page for macOS, iOS, and iPadOS) for [`extport safari-build`](https://docs.extport.dev/stores/safari/) to compile and upload.
+- **`safari: { … }`** — on `wxt build -b safari` / `wxt zip -b safari`, converts the build output into a signed-ready Xcode project (`projectType`: `'macos' | 'ios' | 'both'`, default `'both'`, with a built-in setup page for macOS, iOS, and iPadOS) for [`extport safari-build`](https://extport.dev/docs/stores/safari/) to compile and upload.
 
 ## Requirements
 
 `wxt` is a peer dependency (`>=0.20`). The 0.20.x line is what the module is battle-tested against; wxt 0.21.x currently ships an experimental Vite 8/Rolldown pipeline with known build issues independent of this module.
 
-Docs: [docs.extport.dev](https://docs.extport.dev)
+Docs: [extport.dev/docs](https://extport.dev/docs/)
 
 ## License
 

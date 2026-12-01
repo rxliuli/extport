@@ -3,7 +3,7 @@ import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 /**
- * starlight-typedoc writes `src/content/docs/sdk/index.md` (and `wxt/...`) with
+ * starlight-typedoc writes `src/content/docs/docs/sdk/index.md` (and `docs/wxt/...`) with
  * a `title` frontmatter equal to the package name, then inlines the package
  * README as the body — which opens with the same `# @extport/sdk` H1. Starlight
  * renders the frontmatter title as the page heading, so the README's own H1
@@ -22,7 +22,7 @@ export function stripDuplicateReadmeH1() {
     hooks: {
       'config:setup'() {
         const here = dirname(fileURLToPath(import.meta.url))
-        for (const output of ['sdk', 'wxt']) {
+        for (const output of ['docs/sdk', 'docs/wxt']) {
           const file = resolve(here, '../src/content/docs', output, 'index.md')
           if (!existsSync(file)) continue
 

@@ -211,7 +211,7 @@ function CredentialFieldInputs({
     <>
       <p className="text-sm text-muted-foreground">
         <a
-          href={`https://docs.extport.dev/stores/${store}/`}
+          href={`https://extport.dev/docs/stores/${store}/`}
           target="_blank"
           rel="noreferrer"
           className="underline underline-offset-4 hover:text-foreground"

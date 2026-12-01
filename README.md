@@ -1,6 +1,6 @@
 # extport
 
-[extport.dev](https://extport.dev) · [docs.extport.dev](https://docs.extport.dev)
+[extport.dev](https://extport.dev) · [extport.dev/docs](https://extport.dev/docs/)
 
 Write one browser extension, reach every platform's users. Multi-tenant SaaS on
 Cloudflare Workers + D1 + R2; the author is "tenant zero" and uses the exact same
@@ -15,11 +15,11 @@ Three independent per-extension modules, plus build tooling that feeds into the 
 - **Licensing** (live) — BYO-Stripe activation codes fulfilled from your own Stripe
   Payment Links, verified online with cached local state (deliberately no client-side
   crypto), lazy seat decay, buyer magic-link portal. Design: `docs/licensing.md`,
-  tenant guide: [docs.extport.dev/licensing](https://docs.extport.dev/licensing/).
+  tenant guide: [extport.dev/docs/licensing](https://extport.dev/docs/licensing/).
 - **Analytics** (live) — one anonymous ping per install per day via `@extport/sdk/analytics`
   (or the `@extport/wxt` flag), nightly rollup into daily/monthly active users, installs,
   and version adoption combined across all four stores — per-extension and fleet-wide.
-  Tenant guide: [docs.extport.dev/analytics](https://docs.extport.dev/analytics/).
+  Tenant guide: [extport.dev/docs/analytics](https://extport.dev/docs/analytics/).
 - **Scaffold** (live) — `extport init` bootstraps a new extension pre-wired to ship to
   Chrome / Firefox / Edge / Safari from day one, bound to a real extension record before
   you write a line of code.

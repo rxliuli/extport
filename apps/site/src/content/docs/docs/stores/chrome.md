@@ -23,7 +23,7 @@ grant that service account access from the Chrome Web Store Developer Dashboard'
 To rotate, generate a new JSON key for the *same* service account (a new service account would need its access
 granted again) and **Rotate…** the credential in extport's Settings.
 
-![The Settings → Profile page in the Chrome Web Store Developer Dashboard, showing the Publisher ID field](../../../assets/screenshots/chrome-publisher-id.png)
+![The Settings → Profile page in the Chrome Web Store Developer Dashboard, showing the Publisher ID field](../../../../assets/screenshots/chrome-publisher-id.png)
 
 ## Store item id
 

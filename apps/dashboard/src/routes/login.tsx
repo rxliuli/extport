@@ -66,7 +66,7 @@ function LoginPage() {
           extport.dev
         </a>{' '}
         ·{' '}
-        <a href="https://docs.extport.dev" className="underline underline-offset-4 hover:text-foreground">
+        <a href="https://extport.dev/docs/" className="underline underline-offset-4 hover:text-foreground">
           Docs
         </a>{' '}
         ·{' '}
