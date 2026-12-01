@@ -1,7 +1,9 @@
+import 'fake-indexeddb/auto'
+import { clear as idbClear, get as idbGet, set as idbSet } from 'idb-keyval'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { attachAnalytics, createAnalyticsPinger } from './analytics'
+import { idbStorage, type StorageAdapter } from './index'
 import { extport } from './wxt-analytics'
-import type { StorageAdapter } from './index'
 
 function memoryStorage(): StorageAdapter & { data: Map<string, unknown> } {
   const data = new Map<string, unknown>()
@@ -15,7 +17,8 @@ function memoryStorage(): StorageAdapter & { data: Map<string, unknown> } {
 
 const fetchMock = vi.fn()
 
-beforeEach(() => {
+beforeEach(async () => {
+  await idbClear()
   fetchMock.mockReset()
   fetchMock.mockResolvedValue(new Response(null, { status: 204 }))
   vi.stubGlobal('fetch', fetchMock)
@@ -149,6 +152,95 @@ describe('default storage — prefers browser.storage.local over idb-keyval', ()
     const pinger = createAnalyticsPinger({ ...OPTIONS, storage: explicit })
     await pinger.maybePing()
     expect(explicit.data.size).toBeGreaterThan(0)
+  })
+
+  it('migrates legacy installId from idb-keyval into browser.storage.local and removes the legacy key', async () => {
+    const local = stubStorageLocal()
+    await idbSet('extport-analytics', {
+      installId: 'legacy-install-id',
+      lastPingDate: '2026-01-01',
+    })
+
+    const pinger = createAnalyticsPinger({ ...OPTIONS })
+    await pinger.maybePing()
+
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    const body = JSON.parse((fetchMock.mock.calls[0] as [string, RequestInit])[1].body as string) as {
+      installId: string
+    }
+    expect(body.installId).toBe('legacy-install-id')
+    expect(local.data.get('extport-analytics')).toEqual({
+      installId: 'legacy-install-id',
+      lastPingDate: new Date().toISOString().slice(0, 10),
+    })
+    expect(await idbGet('extport-analytics')).toBeUndefined()
+  })
+
+  it('migrates legacy opt-out state from idb-keyval without sending a ping', async () => {
+    const local = stubStorageLocal()
+    await idbSet('extport-analytics', {
+      installId: 'opted-out-id',
+      enabled: false,
+    })
+
+    const pinger = createAnalyticsPinger({ ...OPTIONS })
+    await pinger.maybePing()
+
+    expect(fetchMock).not.toHaveBeenCalled()
+    expect(await pinger.getEnabled()).toBe(false)
+    expect(local.data.get('extport-analytics')).toEqual({
+      installId: 'opted-out-id',
+      enabled: false,
+    })
+    expect(await idbGet('extport-analytics')).toBeUndefined()
+  })
+
+  it('cleans up legacy idb-keyval on setEnabled so old records cannot resurrect', async () => {
+    const local = stubStorageLocal()
+    await idbSet('extport-analytics', {
+      installId: 'legacy-id',
+      enabled: true,
+    })
+
+    const pinger = createAnalyticsPinger({ ...OPTIONS })
+    await pinger.setEnabled(false)
+
+    expect(local.data.get('extport-analytics')).toEqual({
+      installId: 'legacy-id',
+      enabled: false,
+    })
+    expect(await idbGet('extport-analytics')).toBeUndefined()
+  })
+
+  it('preserves legacy idb-keyval when migrating write to browser.storage.local fails', async () => {
+    const local = stubStorageLocal()
+    local.set.mockRejectedValueOnce(new Error('storage quota error'))
+    const legacy = { installId: 'keep-in-idb', lastPingDate: '2026-01-01' }
+    await idbSet('extport-analytics', legacy)
+
+    const pinger = createAnalyticsPinger({ ...OPTIONS })
+    await expect(pinger.getEnabled()).rejects.toThrow('storage quota error')
+    expect(await idbGet('extport-analytics')).toEqual(legacy)
+  })
+
+  it('falls back to a fresh installId in browser.storage.local when legacy idb-keyval is corrupted', async () => {
+    const local = stubStorageLocal()
+    const getSpy = vi.spyOn(idbStorage, 'get').mockRejectedValueOnce(new Error('corrupted keyval-store'))
+    const delSpy = vi.spyOn(idbStorage, 'del').mockRejectedValueOnce(new Error('corrupted keyval-store'))
+
+    try {
+      const pinger = createAnalyticsPinger({ ...OPTIONS })
+      await pinger.maybePing()
+
+      expect(getSpy).toHaveBeenCalledWith('extport-analytics')
+      expect(fetchMock).toHaveBeenCalledTimes(1)
+      const record = local.data.get('extport-analytics') as { installId: string; lastPingDate: string }
+      expect(typeof record.installId).toBe('string')
+      expect(record.lastPingDate).toBe(new Date().toISOString().slice(0, 10))
+    } finally {
+      getSpy.mockRestore()
+      delSpy.mockRestore()
+    }
   })
 })
 

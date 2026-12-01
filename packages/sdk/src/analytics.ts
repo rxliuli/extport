@@ -1,4 +1,11 @@
-import { idbStorage, resolveExtensionId, type StorageAdapter } from './index'
+import { resolveExtensionId } from './index'
+import {
+  browserStorageAdapter,
+  createMigratingStorage,
+  getStorageLocal,
+  idbStorage,
+  type StorageAdapter,
+} from './storage'
 
 /**
  * A hand-rolled IndexedDB open (idb-keyval's default) has more that can go
@@ -9,38 +16,12 @@ import { idbStorage, resolveExtensionId, type StorageAdapter } from './index'
  * has no such failure mode, but it requires the `storage` permission, which
  * not every extension declares (the WXT module's build-time check pushes
  * new integrations toward declaring it — see packages/wxt). Prefer it when
- * present, fall back to idb-keyval when it's not, so an extension that
- * hasn't added the permission yet keeps working exactly as before.
+ * present with lazy migration from `idb-keyval` (preserving existing users'
+ * `installId` and opt-out flag), falling back to `idb-keyval` when unavailable.
  */
-interface StorageLocalApi {
-  get(keys: string[]): Promise<Record<string, unknown>>
-  set(items: Record<string, unknown>): Promise<void>
-}
-
-function getStorageLocal(): StorageLocalApi | undefined {
-  const g = globalThis as unknown as Record<string, { storage?: { local?: StorageLocalApi } } | undefined>
-  return g['browser']?.storage?.local ?? g['chrome']?.storage?.local
-}
-
-function browserStorageAdapter(local: StorageLocalApi): StorageAdapter {
-  return {
-    async get<T>(key: string): Promise<T | undefined> {
-      const result = await local.get([key])
-      return result[key] as T | undefined
-    },
-    async set(key: string, value: unknown): Promise<void> {
-      await local.set({ [key]: value })
-    },
-    // Analytics never deletes its record (setEnabled(false) just flips a
-    // flag) — del() is part of StorageAdapter's shape for licensing's sake,
-    // not something this module's callers ever invoke.
-    del: () => Promise.resolve(),
-  }
-}
-
 function resolveAnalyticsStorage(): StorageAdapter {
   const local = getStorageLocal()
-  return local ? browserStorageAdapter(local) : idbStorage
+  return local ? createMigratingStorage(browserStorageAdapter(local), idbStorage) : idbStorage
 }
 
 /**
