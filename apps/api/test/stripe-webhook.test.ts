@@ -1,4 +1,4 @@
-import { eq } from 'drizzle-orm'
+import { and, eq } from 'drizzle-orm'
 import { env } from 'cloudflare:test'
 import { describe, expect, it, vi } from 'vitest'
 import {
@@ -11,6 +11,7 @@ import {
   type Plan,
   type Subscription,
 } from '../src/db'
+import { deferPendingSubscription } from '../src/routes/stripe-webhook'
 import { connectStripeAccount, createApiKey, createExtension, request, seedTenantWithUser } from './helpers'
 
 const SECRET = 'whsec_testsecret123'
@@ -735,5 +736,321 @@ describe('recurring subscription webhooks', () => {
     expect(resumeRes.status).toBe(200)
     const afterResume = (await tenantSubscriptions(db, tenantId)).find((s) => s.stripeSubscriptionId === subId)
     expect(afterResume?.cancelAtPeriodEnd).toBe(false)
+  })
+
+  it('merges concurrent checkout.session.completed, customer.subscription.created, and invoice.paid bursts without stranding pending rows', async () => {
+    const { db, tenantId, plan } = await setupStripeTenant({ entitlementType: 'recurring' })
+    const start = nowSec()
+    const end = start + 30 * 86400
+
+    const permutations: Array<Array<'checkout' | 'sub_created' | 'invoice_paid'>> = [
+      ['sub_created', 'checkout', 'invoice_paid'],
+      ['checkout', 'sub_created', 'invoice_paid'],
+      ['invoice_paid', 'sub_created', 'checkout'],
+    ]
+
+    for (const order of permutations) {
+      const subId = nextRef('sub')
+      const customerId = nextRef('cus')
+      const eventsByKind = {
+        checkout: checkoutEvent(plan.id, {
+          mode: 'subscription',
+          payment_status: 'paid',
+          payment_intent: null,
+          customer: customerId,
+          subscription: subId,
+          client_reference_id: `user_${subId}`,
+          amount_total: 499,
+        }),
+        sub_created: {
+          type: 'customer.subscription.created',
+          created: start,
+          data: {
+            object: {
+              id: subId,
+              customer: customerId,
+              status: 'active',
+              cancel_at_period_end: false,
+              items: { data: [{ current_period_start: start, current_period_end: end }] },
+            },
+          },
+        },
+        invoice_paid: {
+          type: 'invoice.paid',
+          created: start + 1,
+          data: {
+            object: {
+              id: nextRef('in'),
+              customer: customerId,
+              billing_reason: 'subscription_create',
+              amount_paid: 499,
+              parent: { subscription_details: { subscription: subId } },
+              lines: { data: [{ type: 'subscription', period: { start, end } }] },
+            },
+          },
+        },
+      }
+
+      const responses = await Promise.all(order.map((kind) => deliver(tenantId, eventsByKind[kind])))
+      for (const res of responses) {
+        expect(res.status).toBe(200)
+      }
+
+      const [sub] = await db
+        .select()
+        .from(subscriptions)
+        .where(and(eq(subscriptions.tenantId, tenantId), eq(subscriptions.stripeSubscriptionId, subId)))
+      expect(sub).toBeTruthy()
+      expect(sub!.status).toBe('active')
+      expect(sub!.stripeCustomerId).toBe(customerId)
+      expect(sub!.externalUserId).toBe(`user_${subId}`)
+      expect(sub!.currentPeriodStart).toBe(new Date(start * 1000).toISOString())
+      expect(sub!.currentPeriodEnd).toBe(new Date(end * 1000).toISOString())
+
+      const pending = await db
+        .select()
+        .from(pendingStripeSubscriptions)
+        .where(
+          and(
+            eq(pendingStripeSubscriptions.tenantId, tenantId),
+            eq(pendingStripeSubscriptions.stripeSubscriptionId, subId),
+          ),
+        )
+      expect(pending).toHaveLength(0)
+
+      const events = await db.select().from(subscriptionEvents).where(eq(subscriptionEvents.subscriptionId, sub!.id))
+      expect(events.filter((e) => e.type === 'created')).toHaveLength(1)
+    }
+  })
+
+  it('handles concurrent trial checkout + subscription.created + $0 initial invoice without clobbering trialing', async () => {
+    const { db, tenantId, plan } = await setupStripeTenant({ entitlementType: 'recurring' })
+    const subId = nextRef('sub')
+    const start = nowSec()
+    const trialEnd = start + 14 * 86400
+
+    const responses = await Promise.all([
+      deliver(
+        tenantId,
+        checkoutEvent(plan.id, {
+          mode: 'subscription',
+          payment_status: 'no_payment_required',
+          payment_intent: null,
+          amount_total: 0,
+          subscription: subId,
+          client_reference_id: 'trial_concurrent_user',
+        }),
+      ),
+      deliver(tenantId, {
+        type: 'customer.subscription.created',
+        created: start,
+        data: {
+          object: {
+            id: subId,
+            status: 'trialing',
+            cancel_at_period_end: false,
+            items: { data: [{ current_period_start: start, current_period_end: trialEnd }] },
+          },
+        },
+      }),
+      deliver(tenantId, {
+        type: 'invoice.paid',
+        created: start + 1,
+        data: {
+          object: {
+            id: nextRef('in'),
+            billing_reason: 'subscription_create',
+            amount_paid: 0,
+            parent: { subscription_details: { subscription: subId } },
+            lines: { data: [{ type: 'subscription', period: { start, end: trialEnd } }] },
+          },
+        },
+      }),
+    ])
+    for (const res of responses) expect(res.status).toBe(200)
+
+    const [sub] = await db
+      .select()
+      .from(subscriptions)
+      .where(and(eq(subscriptions.tenantId, tenantId), eq(subscriptions.stripeSubscriptionId, subId)))
+    expect(sub!.status).toBe('trialing')
+    expect(sub!.currentPeriodStart).toBe(new Date(start * 1000).toISOString())
+    expect(sub!.currentPeriodEnd).toBe(new Date(trialEnd * 1000).toISOString())
+    expect(
+      await db
+        .select()
+        .from(pendingStripeSubscriptions)
+        .where(
+          and(
+            eq(pendingStripeSubscriptions.tenantId, tenantId),
+            eq(pendingStripeSubscriptions.stripeSubscriptionId, subId),
+          ),
+        ),
+    ).toHaveLength(0)
+  })
+
+  it('merges concurrent pre-checkout subscription & invoice events atomically and handles duplicate checkouts idempotently', async () => {
+    const { db, tenantId, plan } = await setupStripeTenant({ entitlementType: 'recurring' })
+    const subId = nextRef('sub')
+    const start = nowSec()
+    const end = start + 30 * 86400
+
+    // Two pre-checkout events arrive simultaneously before checkout.session.completed.
+    const [rSub, rInv] = await Promise.all([
+      deliver(tenantId, {
+        type: 'customer.subscription.updated',
+        created: start,
+        data: {
+          object: {
+            id: subId,
+            customer: 'cus_race_pre',
+            status: 'active',
+            cancel_at_period_end: true,
+            items: { data: [{ current_period_start: start, current_period_end: end }] },
+          },
+        },
+      }),
+      deliver(tenantId, {
+        type: 'invoice.paid',
+        created: start + 1,
+        data: {
+          object: {
+            id: nextRef('in'),
+            customer: 'cus_race_pre',
+            billing_reason: 'subscription_create',
+            amount_paid: 499,
+            parent: { subscription_details: { subscription: subId } },
+            lines: { data: [{ type: 'subscription', period: { start, end } }] },
+          },
+        },
+      }),
+    ])
+    expect(rSub.status).toBe(200)
+    expect(rInv.status).toBe(200)
+    expect(((await rSub.json()) as { status: string }).status).toBe('deferred')
+    expect(((await rInv.json()) as { status: string }).status).toBe('deferred')
+
+    const pendingBefore = await db
+      .select()
+      .from(pendingStripeSubscriptions)
+      .where(
+        and(
+          eq(pendingStripeSubscriptions.tenantId, tenantId),
+          eq(pendingStripeSubscriptions.stripeSubscriptionId, subId),
+        ),
+      )
+    expect(pendingBefore).toHaveLength(1)
+    expect(pendingBefore[0]!.cancelAtPeriodEnd).toBe(true)
+
+    // Two duplicate checkout.session.completed deliveries arrive simultaneously.
+    const checkout = checkoutEvent(plan.id, {
+      mode: 'subscription',
+      payment_status: 'paid',
+      payment_intent: null,
+      customer: null,
+      subscription: subId,
+    })
+    const [rC1, rC2] = await Promise.all([deliver(tenantId, checkout), deliver(tenantId, checkout)])
+    expect(rC1.status).toBe(200)
+    expect(rC2.status).toBe(200)
+    const statuses = [
+      ((await rC1.json()) as { status: string }).status,
+      ((await rC2.json()) as { status: string }).status,
+    ].sort()
+    expect(statuses).toEqual(['already_processed', 'processed'])
+
+    const [sub] = await db
+      .select()
+      .from(subscriptions)
+      .where(and(eq(subscriptions.tenantId, tenantId), eq(subscriptions.stripeSubscriptionId, subId)))
+    expect(sub!.stripeCustomerId).toBe('cus_race_pre')
+    expect(sub!.cancelAtPeriodEnd).toBe(true)
+    expect(sub!.currentPeriodStart).toBe(new Date(start * 1000).toISOString())
+    expect(sub!.currentPeriodEnd).toBe(new Date(end * 1000).toISOString())
+
+    const pendingAfter = await db
+      .select()
+      .from(pendingStripeSubscriptions)
+      .where(
+        and(
+          eq(pendingStripeSubscriptions.tenantId, tenantId),
+          eq(pendingStripeSubscriptions.stripeSubscriptionId, subId),
+        ),
+      )
+    expect(pendingAfter).toHaveLength(0)
+
+    const events = await db.select().from(subscriptionEvents).where(eq(subscriptionEvents.subscriptionId, sub!.id))
+    expect(events.filter((e) => e.type === 'created')).toHaveLength(1)
+  })
+
+  it('refuses to stage a pending row when subscriptions already exists and preserves newer status on out-of-order pending upserts', async () => {
+    const { db, tenantId, plan } = await setupStripeTenant({ entitlementType: 'recurring' })
+    const start = nowSec()
+    const end = start + 30 * 86400
+
+    // 1. Exact race guard: once subscriptions exists, deferPendingSubscription returns false and inserts nothing.
+    const subExisting = nextRef('sub')
+    await deliver(
+      tenantId,
+      checkoutEvent(plan.id, {
+        mode: 'subscription',
+        payment_status: 'paid',
+        payment_intent: null,
+        subscription: subExisting,
+      }),
+    )
+    const deferred = await deferPendingSubscription(db, tenantId, subExisting, {
+      stripeCustomerId: 'cus_late',
+      subscriptionStatus: 'active',
+      currentPeriodStart: new Date(start * 1000).toISOString(),
+      currentPeriodEnd: new Date(end * 1000).toISOString(),
+      cancelAtPeriodEnd: false,
+      eventCreated: start,
+    })
+    expect(deferred).toBe(false)
+    expect(
+      await db
+        .select()
+        .from(pendingStripeSubscriptions)
+        .where(
+          and(
+            eq(pendingStripeSubscriptions.tenantId, tenantId),
+            eq(pendingStripeSubscriptions.stripeSubscriptionId, subExisting),
+          ),
+        ),
+    ).toHaveLength(0)
+
+    // 2. Out-of-order pending upsert: older eventCreated backfills missing period dates without overwriting newer status.
+    const subOrder = nextRef('sub')
+    expect(
+      await deferPendingSubscription(db, tenantId, subOrder, {
+        stripeCustomerId: 'cus_order',
+        subscriptionStatus: 'past_due',
+        eventCreated: start + 20,
+      }),
+    ).toBe(true)
+    expect(
+      await deferPendingSubscription(db, tenantId, subOrder, {
+        stripeCustomerId: 'cus_order',
+        subscriptionStatus: 'active',
+        currentPeriodStart: new Date(start * 1000).toISOString(),
+        currentPeriodEnd: new Date(end * 1000).toISOString(),
+        cancelAtPeriodEnd: false,
+        eventCreated: start,
+      }),
+    ).toBe(true)
+
+    const [staged] = await db
+      .select()
+      .from(pendingStripeSubscriptions)
+      .where(
+        and(
+          eq(pendingStripeSubscriptions.tenantId, tenantId),
+          eq(pendingStripeSubscriptions.stripeSubscriptionId, subOrder),
+        ),
+      )
+    expect(staged!.subscriptionStatus).toBe('past_due')
+    expect(staged!.currentPeriodStart).toBe(new Date(start * 1000).toISOString())
+    expect(staged!.currentPeriodEnd).toBe(new Date(end * 1000).toISOString())
   })
 })

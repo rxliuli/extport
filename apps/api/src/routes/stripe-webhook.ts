@@ -1,5 +1,6 @@
 import { newId, type SubscriptionStatus } from '@extport/shared'
-import { and, eq, lt, or } from 'drizzle-orm'
+import { and, eq, lt, or, sql, type SQL } from 'drizzle-orm'
+import { SQLiteAsyncDialect } from 'drizzle-orm/sqlite-core'
 import { Hono, type Context } from 'hono'
 import { describeRoute } from 'hono-openapi'
 import {
@@ -220,7 +221,23 @@ function mapStripeSubscriptionStatus(status: string | undefined, endedAt?: numbe
 
 const PENDING_SUBSCRIPTION_TTL_MS = 7 * 24 * 60 * 60 * 1000
 
-async function upsertPendingSubscription(
+const dialect = new SQLiteAsyncDialect()
+function toD1(db: Db, query: SQL | { toSQL(): { sql: string; params: unknown[] } }) {
+  const { sql: text, params } = 'toSQL' in query ? query.toSQL() : dialect.sqlToQuery(query)
+  return db.$client.prepare(text).bind(...params)
+}
+
+/**
+ * Atomically stage an out-of-order subscription/invoice webhook event in
+ * `pending_stripe_subscriptions` ONLY IF no `subscriptions` row exists yet for
+ * `(tenantId, stripeSubscriptionId)`.
+ *
+ * Returns `true` when the event was staged (deferred), or `false` when a
+ * concurrent `checkout.session.completed` has already inserted the
+ * `subscriptions` row — in which case the caller re-reads `subscriptions` and
+ * applies the event directly without leaving an orphaned pending row.
+ */
+export async function deferPendingSubscription(
   db: Db,
   tenantId: string,
   stripeSubscriptionId: string,
@@ -233,61 +250,117 @@ async function upsertPendingSubscription(
     preserveTrialOnZeroInitialInvoice?: boolean
     eventCreated?: number
   },
-) {
+): Promise<boolean> {
   // Prune stale deferred entries for this tenant (e.g. subscriptions on the
   // same Stripe account that do not belong to extport) so the staging table
   // stays bounded without a cron job.
+  const nowIso = new Date().toISOString()
   const staleBefore = new Date(Date.now() - PENDING_SUBSCRIPTION_TTL_MS).toISOString()
-  await db
-    .delete(pendingStripeSubscriptions)
-    .where(
-      and(eq(pendingStripeSubscriptions.tenantId, tenantId), lt(pendingStripeSubscriptions.updatedAt, staleBefore)),
-    )
+  const pendingId = newId('pendingStripeSubscription')
+  const stripeCustomerId = patch.stripeCustomerId ?? null
+  const currentPeriodStart = patch.currentPeriodStart ?? null
+  const currentPeriodEnd = patch.currentPeriodEnd ?? null
+  const cancelAtPeriodEndVal = patch.cancelAtPeriodEnd ? 1 : 0
+  const hasCancelAtPeriodEnd = patch.cancelAtPeriodEnd !== undefined ? 1 : 0
+  const preserveTrial = patch.preserveTrialOnZeroInitialInvoice ? 1 : 0
+  const eventCreated = patch.eventCreated ?? null
 
-  const [existing] = await db
-    .select()
-    .from(pendingStripeSubscriptions)
-    .where(
-      and(
-        eq(pendingStripeSubscriptions.tenantId, tenantId),
-        eq(pendingStripeSubscriptions.stripeSubscriptionId, stripeSubscriptionId),
-      ),
-    )
+  const [, upsertRes] = await db.$client.batch([
+    toD1(
+      db,
+      db
+        .delete(pendingStripeSubscriptions)
+        .where(
+          and(eq(pendingStripeSubscriptions.tenantId, tenantId), lt(pendingStripeSubscriptions.updatedAt, staleBefore)),
+        ),
+    ),
+    toD1(
+      db,
+      sql`
+        INSERT INTO pending_stripe_subscriptions (
+          id,
+          tenant_id,
+          stripe_subscription_id,
+          stripe_customer_id,
+          subscription_status,
+          current_period_start,
+          current_period_end,
+          cancel_at_period_end,
+          last_event_created,
+          created_at,
+          updated_at
+        )
+        SELECT
+          ${pendingId},
+          ${tenantId},
+          ${stripeSubscriptionId},
+          ${stripeCustomerId},
+          ${patch.subscriptionStatus},
+          ${currentPeriodStart},
+          ${currentPeriodEnd},
+          ${cancelAtPeriodEndVal},
+          ${eventCreated},
+          ${nowIso},
+          ${nowIso}
+        WHERE NOT EXISTS (
+          SELECT 1 FROM subscriptions
+          WHERE tenant_id = ${tenantId}
+            AND stripe_subscription_id = ${stripeSubscriptionId}
+        )
+        ON CONFLICT (tenant_id, stripe_subscription_id) DO UPDATE SET
+          stripe_customer_id = CASE
+            WHEN excluded.last_event_created IS NOT NULL
+              AND pending_stripe_subscriptions.last_event_created IS NOT NULL
+              AND excluded.last_event_created < pending_stripe_subscriptions.last_event_created
+            THEN COALESCE(pending_stripe_subscriptions.stripe_customer_id, excluded.stripe_customer_id)
+            ELSE COALESCE(excluded.stripe_customer_id, pending_stripe_subscriptions.stripe_customer_id)
+          END,
+          subscription_status = CASE
+            WHEN excluded.last_event_created IS NOT NULL
+              AND pending_stripe_subscriptions.last_event_created IS NOT NULL
+              AND excluded.last_event_created < pending_stripe_subscriptions.last_event_created
+            THEN pending_stripe_subscriptions.subscription_status
+            WHEN ${preserveTrial} = 1 AND pending_stripe_subscriptions.subscription_status = 'trialing'
+            THEN 'trialing'
+            ELSE excluded.subscription_status
+          END,
+          current_period_start = CASE
+            WHEN excluded.last_event_created IS NOT NULL
+              AND pending_stripe_subscriptions.last_event_created IS NOT NULL
+              AND excluded.last_event_created < pending_stripe_subscriptions.last_event_created
+            THEN COALESCE(pending_stripe_subscriptions.current_period_start, excluded.current_period_start)
+            ELSE COALESCE(excluded.current_period_start, pending_stripe_subscriptions.current_period_start)
+          END,
+          current_period_end = CASE
+            WHEN excluded.last_event_created IS NOT NULL
+              AND pending_stripe_subscriptions.last_event_created IS NOT NULL
+              AND excluded.last_event_created < pending_stripe_subscriptions.last_event_created
+            THEN COALESCE(pending_stripe_subscriptions.current_period_end, excluded.current_period_end)
+            ELSE COALESCE(excluded.current_period_end, pending_stripe_subscriptions.current_period_end)
+          END,
+          cancel_at_period_end = CASE
+            WHEN excluded.last_event_created IS NOT NULL
+              AND pending_stripe_subscriptions.last_event_created IS NOT NULL
+              AND excluded.last_event_created < pending_stripe_subscriptions.last_event_created
+            THEN pending_stripe_subscriptions.cancel_at_period_end
+            WHEN ${hasCancelAtPeriodEnd} = 1
+            THEN excluded.cancel_at_period_end
+            ELSE pending_stripe_subscriptions.cancel_at_period_end
+          END,
+          last_event_created = CASE
+            WHEN excluded.last_event_created IS NOT NULL
+              AND pending_stripe_subscriptions.last_event_created IS NOT NULL
+              AND excluded.last_event_created < pending_stripe_subscriptions.last_event_created
+            THEN pending_stripe_subscriptions.last_event_created
+            ELSE COALESCE(excluded.last_event_created, pending_stripe_subscriptions.last_event_created)
+          END,
+          updated_at = excluded.updated_at
+        RETURNING id
+      `,
+    ),
+  ])
 
-  if (existing?.lastEventCreated && patch.eventCreated && patch.eventCreated < existing.lastEventCreated) {
-    return
-  }
-
-  const nextStatus =
-    patch.preserveTrialOnZeroInitialInvoice && existing?.subscriptionStatus === 'trialing'
-      ? 'trialing'
-      : patch.subscriptionStatus
-
-  if (existing) {
-    await db
-      .update(pendingStripeSubscriptions)
-      .set({
-        stripeCustomerId: patch.stripeCustomerId ?? existing.stripeCustomerId,
-        subscriptionStatus: nextStatus,
-        currentPeriodStart: patch.currentPeriodStart ?? existing.currentPeriodStart,
-        currentPeriodEnd: patch.currentPeriodEnd ?? existing.currentPeriodEnd,
-        cancelAtPeriodEnd: patch.cancelAtPeriodEnd ?? existing.cancelAtPeriodEnd,
-        lastEventCreated: patch.eventCreated ?? existing.lastEventCreated,
-      })
-      .where(eq(pendingStripeSubscriptions.id, existing.id))
-  } else {
-    await db.insert(pendingStripeSubscriptions).values({
-      id: newId('pendingStripeSubscription'),
-      tenantId,
-      stripeSubscriptionId,
-      stripeCustomerId: patch.stripeCustomerId ?? null,
-      subscriptionStatus: nextStatus,
-      currentPeriodStart: patch.currentPeriodStart ?? null,
-      currentPeriodEnd: patch.currentPeriodEnd ?? null,
-      cancelAtPeriodEnd: patch.cancelAtPeriodEnd ?? false,
-      lastEventCreated: patch.eventCreated ?? null,
-    })
-  }
+  return (upsertRes?.results?.length ?? 0) > 0
 }
 
 const route = new Hono<AppEnv>()
@@ -414,49 +487,82 @@ async function handleCheckoutCompleted(c: Context<AppEnv>, tenant: Tenant, sessi
       return c.json({ error: 'subscription checkout session has no subscription id' }, 500)
     }
 
-    const [dupe] = await db
-      .select({ id: subscriptions.id })
-      .from(subscriptions)
-      .where(or(eq(subscriptions.stripeSubscriptionId, stripeSubId), eq(subscriptions.checkoutSessionId, session.id)))
-    if (dupe) return c.json({ status: 'already_processed' })
-
-    const [pending] = await db
-      .select()
-      .from(pendingStripeSubscriptions)
-      .where(
-        and(
-          eq(pendingStripeSubscriptions.tenantId, tenant.id),
-          eq(pendingStripeSubscriptions.stripeSubscriptionId, stripeSubId),
-        ),
-      )
-
-    const status: SubscriptionStatus = pending ? pending.subscriptionStatus : 'active'
-    const currentPeriodStart = pending?.currentPeriodStart ?? null
-    const currentPeriodEnd = pending?.currentPeriodEnd ?? null
-    const cancelAtPeriodEnd = pending?.cancelAtPeriodEnd ?? false
-
+    // Atomically merge any already-staged pending_stripe_subscriptions row,
+    // insert the subscriptions row (ignoring concurrent duplicate deliveries on
+    // stripe_subscription_id / checkout_session_id), and delete the consumed
+    // staging row in a single D1 batch transaction so concurrent subscription/
+    // invoice webhooks can never strand period dates in pending_stripe_subscriptions.
     const subRowId = newId('subscription')
-    await db.insert(subscriptions).values({
-      id: subRowId,
-      tenantId: tenant.id,
-      extensionId: extension.id,
-      planId: plan.id,
-      externalUserId,
-      buyerEmail,
-      stripeCustomerId: customerId ?? pending?.stripeCustomerId ?? null,
-      stripeSubscriptionId: stripeSubId,
-      checkoutSessionId: session.id,
-      status,
-      currentPeriodStart,
-      currentPeriodEnd,
-      cancelAtPeriodEnd,
-      amountTotal: session.amount_total ?? null,
-      currency: session.currency ?? null,
-      country: session.customer_details?.address?.country ?? null,
-    })
-    if (pending) {
-      await db.delete(pendingStripeSubscriptions).where(eq(pendingStripeSubscriptions.id, pending.id))
-    }
+    const nowIso = new Date().toISOString()
+    const [insertRes] = await db.$client.batch([
+      toD1(
+        db,
+        sql`
+          INSERT INTO subscriptions (
+            id,
+            tenant_id,
+            extension_id,
+            plan_id,
+            external_user_id,
+            buyer_email,
+            stripe_customer_id,
+            stripe_subscription_id,
+            checkout_session_id,
+            status,
+            current_period_start,
+            current_period_end,
+            cancel_at_period_end,
+            amount_total,
+            currency,
+            country,
+            created_at,
+            updated_at
+          )
+          SELECT
+            ${subRowId},
+            ${tenant.id},
+            ${extension.id},
+            ${plan.id},
+            ${externalUserId},
+            ${buyerEmail},
+            COALESCE(${customerId}, p.stripe_customer_id),
+            ${stripeSubId},
+            ${session.id},
+            COALESCE(p.subscription_status, 'active'),
+            p.current_period_start,
+            p.current_period_end,
+            COALESCE(p.cancel_at_period_end, 0),
+            ${session.amount_total ?? null},
+            ${session.currency ?? null},
+            ${session.customer_details?.address?.country ?? null},
+            ${nowIso},
+            ${nowIso}
+          FROM (SELECT 1) AS _seed
+          LEFT JOIN pending_stripe_subscriptions AS p
+            ON p.tenant_id = ${tenant.id} AND p.stripe_subscription_id = ${stripeSubId}
+          WHERE 1 = 1
+          ON CONFLICT DO NOTHING
+          RETURNING id
+        `,
+      ),
+      toD1(
+        db,
+        sql`
+          DELETE FROM pending_stripe_subscriptions
+          WHERE tenant_id = ${tenant.id}
+            AND stripe_subscription_id = ${stripeSubId}
+            AND EXISTS (
+              SELECT 1 FROM subscriptions
+              WHERE tenant_id = ${tenant.id}
+                AND stripe_subscription_id = ${stripeSubId}
+            )
+        `,
+      ),
+    ])
+
+    const insertedRows = (insertRes?.results ?? []) as Array<{ id: string }>
+    if (insertedRows.length === 0) return c.json({ status: 'already_processed' })
+
     await db.insert(subscriptionEvents).values({
       id: newId('subscriptionEvent'),
       tenantId: tenant.id,
@@ -550,12 +656,12 @@ async function handleSubscriptionChange(
   const cancelAtPeriodEnd = Boolean(sub.cancel_at_period_end || cancelAtIso)
   const customerId = stripeId(sub.customer)
 
-  const [existing] = await db
+  let [existing] = await db
     .select()
     .from(subscriptions)
     .where(and(eq(subscriptions.stripeSubscriptionId, sub.id), eq(subscriptions.tenantId, tenant.id)))
   if (!existing) {
-    await upsertPendingSubscription(db, tenant.id, sub.id, {
+    const deferred = await deferPendingSubscription(db, tenant.id, sub.id, {
       stripeCustomerId: customerId,
       subscriptionStatus: mappedStatus,
       currentPeriodStart,
@@ -563,14 +669,22 @@ async function handleSubscriptionChange(
       cancelAtPeriodEnd,
       eventCreated,
     })
-    return c.json({ status: 'deferred' })
+    if (deferred) return c.json({ status: 'deferred' })
+    ;[existing] = await db
+      .select()
+      .from(subscriptions)
+      .where(and(eq(subscriptions.stripeSubscriptionId, sub.id), eq(subscriptions.tenantId, tenant.id)))
+    if (!existing) return c.json({ status: 'deferred' })
   }
 
   // Never let an out-of-order `customer.subscription.created` overwrite a
-  // later lifecycle state (e.g. already past_due, canceled, or expired).
+  // later lifecycle state (e.g. already past_due, canceled, expired, or canceling).
   const isOutOfOrderCreate =
     eventType === 'customer.subscription.created' &&
-    (existing.status === 'past_due' || existing.status === 'canceled' || existing.status === 'expired')
+    (existing.status === 'past_due' ||
+      existing.status === 'canceled' ||
+      existing.status === 'expired' ||
+      existing.cancelAtPeriodEnd)
 
   const nextStatus = isOutOfOrderCreate ? existing.status : mappedStatus
   const nextStart = currentPeriodStart ?? existing.currentPeriodStart
@@ -679,12 +793,12 @@ async function handleSubscriptionDeleted(
   const cancelAtPeriodEnd = Boolean(sub.cancel_at_period_end || cancelAtIso)
   const customerId = stripeId(sub.customer)
 
-  const [existing] = await db
+  let [existing] = await db
     .select()
     .from(subscriptions)
     .where(and(eq(subscriptions.stripeSubscriptionId, sub.id), eq(subscriptions.tenantId, tenant.id)))
   if (!existing) {
-    await upsertPendingSubscription(db, tenant.id, sub.id, {
+    const deferred = await deferPendingSubscription(db, tenant.id, sub.id, {
       stripeCustomerId: customerId,
       subscriptionStatus: 'expired',
       currentPeriodStart,
@@ -692,7 +806,12 @@ async function handleSubscriptionDeleted(
       cancelAtPeriodEnd,
       eventCreated,
     })
-    return c.json({ status: 'deferred' })
+    if (deferred) return c.json({ status: 'deferred' })
+    ;[existing] = await db
+      .select()
+      .from(subscriptions)
+      .where(and(eq(subscriptions.stripeSubscriptionId, sub.id), eq(subscriptions.tenantId, tenant.id)))
+    if (!existing) return c.json({ status: 'deferred' })
   }
 
   const nextCustomerId = existing.stripeCustomerId ?? customerId
@@ -739,12 +858,12 @@ async function handleInvoicePaid(c: Context<AppEnv>, tenant: Tenant, invoice: St
   const isInitialTrialInvoice = invoice.billing_reason === 'subscription_create' && (invoice.amount_paid ?? 0) === 0
   const customerId = stripeId(invoice.customer)
 
-  const [existing] = await db
+  let [existing] = await db
     .select()
     .from(subscriptions)
     .where(and(eq(subscriptions.stripeSubscriptionId, subscriptionId), eq(subscriptions.tenantId, tenant.id)))
   if (!existing) {
-    await upsertPendingSubscription(db, tenant.id, subscriptionId, {
+    const deferred = await deferPendingSubscription(db, tenant.id, subscriptionId, {
       stripeCustomerId: customerId,
       subscriptionStatus: 'active',
       currentPeriodStart,
@@ -752,7 +871,12 @@ async function handleInvoicePaid(c: Context<AppEnv>, tenant: Tenant, invoice: St
       preserveTrialOnZeroInitialInvoice: isInitialTrialInvoice,
       eventCreated,
     })
-    return c.json({ status: 'deferred' })
+    if (deferred) return c.json({ status: 'deferred' })
+    ;[existing] = await db
+      .select()
+      .from(subscriptions)
+      .where(and(eq(subscriptions.stripeSubscriptionId, subscriptionId), eq(subscriptions.tenantId, tenant.id)))
+    if (!existing) return c.json({ status: 'deferred' })
   }
 
   const nextStatus: SubscriptionStatus = isInitialTrialInvoice && existing.status === 'trialing' ? 'trialing' : 'active'
@@ -782,7 +906,11 @@ async function handleInvoicePaid(c: Context<AppEnv>, tenant: Tenant, invoice: St
       .update(subscriptions)
       .set({
         stripeCustomerId: nextCustomerId,
-        status: nextStatus,
+        // Preserve a concurrent `trialing` update when an initial $0 trial invoice
+        // races with `customer.subscription.created`.
+        status: isInitialTrialInvoice
+          ? sql`CASE WHEN ${subscriptions.status} = 'trialing' THEN 'trialing' ELSE ${nextStatus} END`
+          : nextStatus,
         currentPeriodStart: nextStart,
         currentPeriodEnd: nextEnd,
       })
@@ -819,17 +947,22 @@ async function handleInvoicePaymentFailed(
 
   const customerId = stripeId(invoice.customer)
 
-  const [existing] = await db
+  let [existing] = await db
     .select()
     .from(subscriptions)
     .where(and(eq(subscriptions.stripeSubscriptionId, subscriptionId), eq(subscriptions.tenantId, tenant.id)))
   if (!existing) {
-    await upsertPendingSubscription(db, tenant.id, subscriptionId, {
+    const deferred = await deferPendingSubscription(db, tenant.id, subscriptionId, {
       stripeCustomerId: customerId,
       subscriptionStatus: 'past_due',
       eventCreated,
     })
-    return c.json({ status: 'deferred' })
+    if (deferred) return c.json({ status: 'deferred' })
+    ;[existing] = await db
+      .select()
+      .from(subscriptions)
+      .where(and(eq(subscriptions.stripeSubscriptionId, subscriptionId), eq(subscriptions.tenantId, tenant.id)))
+    if (!existing) return c.json({ status: 'deferred' })
   }
 
   if (existing.status === 'expired') {
