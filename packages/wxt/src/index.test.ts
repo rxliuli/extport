@@ -1,8 +1,8 @@
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import {
+import extportModule, {
   assertStoragePermission,
   mergeDataCollectionPermissions,
   normalizeOptions,
@@ -32,6 +32,19 @@ describe('normalizeOptions', () => {
 
   it('handles a missing options object', () => {
     expect(normalizeOptions(undefined)).toEqual({ extension: undefined, analytics: false, safari: undefined })
+  })
+
+  it('normalizes trailing slashes and blank values on safari.projectPath and safari.resourcesPath', () => {
+    const result = normalizeOptions({
+      safari: {
+        appCategory: 'public.app-category.utilities',
+        bundleIdentifier: 'com.rxliuli.polyble',
+        projectPath: ' apple/PolyBLE/ ',
+        resourcesPath: '   ',
+      },
+    })
+    expect(result.safari?.projectPath).toBe('apple/PolyBLE')
+    expect(result.safari?.resourcesPath).toBeUndefined()
   })
 })
 
@@ -170,5 +183,88 @@ describe('resolveProjectName', () => {
         packageName: 'my-ext',
       }),
     ).toBe('my-ext')
+  })
+})
+
+describe('extport WXT module safari.projectPath mode', () => {
+  it('writes custom safari.projectPath to extport.config.json and syncs assets on build:done without invoking converter', async () => {
+    const root = await mkdtemp(path.join(tmpdir(), 'extport-wxt-native-'))
+    tempDirs.push(root)
+
+    await writeFile(path.join(root, 'package.json'), JSON.stringify({ name: 'polyble', version: '0.1.2' }))
+    const outDir = path.join(root, '.output', 'safari-mv3')
+    await mkdir(outDir, { recursive: true })
+    await writeFile(path.join(outDir, 'manifest.json'), JSON.stringify({ name: 'PolyBLE', version: '0.1.2' }))
+    await writeFile(path.join(outDir, 'background.js'), '/* synced */')
+
+    const projDir = path.join(root, 'apple', 'PolyBLE')
+    const xcodeproj = path.join(projDir, 'PolyBLE.xcodeproj')
+    const resDir = path.join(projDir, 'Shared (Extension)', 'Resources')
+    await mkdir(xcodeproj, { recursive: true })
+    await mkdir(resDir, { recursive: true })
+    await writeFile(
+      path.join(projDir, 'Shared (Extension)', 'BLEBridgeManager.swift'),
+      'final class BLEBridgeManager {}',
+    )
+    await writeFile(
+      path.join(xcodeproj, 'project.xcproj'),
+      JSON.stringify({
+        targets: [
+          {
+            name: 'PolyBLE (macOS)',
+            'product-type': 'application',
+            'build-settings': { MARKETING_VERSION: '0.1.0', CURRENT_PROJECT_VERSION: '1' },
+          },
+          {
+            name: 'PolyBLE Extension (macOS)',
+            'product-type': 'app-extension',
+            'build-settings': { MARKETING_VERSION: '0.1.0', CURRENT_PROJECT_VERSION: '1' },
+          },
+        ],
+        'build-settings': {},
+      }),
+    )
+
+    const hooks: Record<string, Array<(wxt: unknown) => Promise<void>>> = {}
+    const fakeWxt = {
+      config: {
+        root,
+        browser: 'safari',
+        manifestVersion: 3,
+        publicDir: path.join(root, 'public'),
+        manifest: { name: 'PolyBLE', permissions: ['storage'] },
+      },
+      logger: { info: () => {}, warn: () => {}, success: () => {}, error: () => {} },
+      hook: (name: string, fn: (wxt: unknown) => Promise<void>) => {
+        ;(hooks[name] ??= []).push(fn)
+      },
+    }
+
+    await extportModule.setup!(fakeWxt as never, {
+      safari: {
+        projectPath: 'apple/PolyBLE/',
+        appCategory: 'public.app-category.utilities',
+        bundleIdentifier: 'com.rxliuli.polyble',
+        developmentTeam: 'N2X78TUUFG',
+      },
+    })
+
+    // extport.config.json records the custom projectPath
+    const cfg = JSON.parse(await readFile(path.join(root, 'extport.config.json'), 'utf-8'))
+    expect(cfg.safari.projectPath).toBe('apple/PolyBLE')
+    expect(cfg.safari.teamId).toBe('N2X78TUUFG')
+
+    // Trigger build:done hook and verify resources synced + xcproj updated + Swift untouched
+    expect(hooks['build:done']).toHaveLength(1)
+    await hooks['build:done']![0]!(fakeWxt)
+
+    expect(await readFile(path.join(resDir, 'background.js'), 'utf-8')).toBe('/* synced */')
+    expect(await readFile(path.join(projDir, 'Shared (Extension)', 'BLEBridgeManager.swift'), 'utf-8')).toBe(
+      'final class BLEBridgeManager {}',
+    )
+    const xcproj = JSON.parse(await readFile(path.join(xcodeproj, 'project.xcproj'), 'utf-8'))
+    expect(xcproj.targets[0]['build-settings'].MARKETING_VERSION).toBe('0.1.2')
+    expect(xcproj.targets[0]['build-settings'].CURRENT_PROJECT_VERSION).toBe('102')
+    expect(xcproj.targets[1]['build-settings'].PRODUCT_BUNDLE_IDENTIFIER).toBe('com.rxliuli.polyble.Extension')
   })
 })

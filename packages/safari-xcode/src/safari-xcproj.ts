@@ -51,6 +51,18 @@ export interface XcprojSettings {
   projectVersion: number
 }
 
+export interface TargetInfoPlistPaths {
+  /** All `INFOPLIST_FILE` paths declared by `application` and `app-extension` targets. */
+  all: string[]
+  /** Subset of `all` belonging to macOS `application` targets. */
+  macosApp: string[]
+}
+
+export interface ExtensionResourceEntry {
+  name: string
+  isDirectory: boolean
+}
+
 export interface XcprojLocalizationOptions {
   /** Apple `.lproj` identifiers matching the extension's `_locales/`. */
   locales: readonly AppleLocale[]
@@ -228,18 +240,130 @@ export function patchXcprojLocalizations(project: XcprojProject, options: Xcproj
   return project
 }
 
-/** Returns relative `INFOPLIST_FILE` paths for all macOS `application` targets in the project. */
-export function findMacOsAppInfoPlistPaths(project: XcprojProject): string[] {
-  const projectSdk = project['build-settings']?.SDKROOT
-  const paths: string[] = []
-  for (const target of project.targets ?? []) {
-    if (target['product-type'] !== PRODUCT_TYPE_APPLICATION) continue
-    const sdk = target['build-settings']?.SDKROOT ?? projectSdk
-    if (sdk !== 'macosx') continue
-    const plistPath = target['build-settings']?.INFOPLIST_FILE
-    if (typeof plistPath === 'string' && plistPath.trim()) {
-      paths.push(plistPath)
+/**
+ * Keeps an explicit extension `Resources` group's `children` in sync with the
+ * top-level entries mirrored into `Shared (Extension)/Resources` (adding new
+ * files/folders and pruning removed ones while preserving existing order).
+ * Leaves folder references (`{ path: "Resources" }` without `kind: "group"`)
+ * and host-app `Resources` groups untouched.
+ */
+export function patchXcprojExtensionResources(
+  project: XcprojProject,
+  entries: readonly ExtensionResourceEntry[],
+): XcprojProject {
+  const extensionResourcePhases = (project.targets ?? [])
+    .filter((t) => t['product-type'] === PRODUCT_TYPE_APP_EXTENSION && typeof t.name === 'string' && t.name.trim())
+    .map((t) => `${t.name}/resources`)
+  if (extensionResourcePhases.length === 0) return project
+
+  const extPhaseSet = new Set(extensionResourcePhases)
+  const appPhaseSet = new Set(
+    (project.targets ?? [])
+      .filter((t) => t['product-type'] === PRODUCT_TYPE_APPLICATION && typeof t.name === 'string' && t.name.trim())
+      .map((t) => `${t.name}/resources`),
+  )
+
+  const resourcesGroup = findExtensionResourcesGroup(project.files, extPhaseSet, appPhaseSet, false)
+  if (!resourcesGroup || !Array.isArray(resourcesGroup.children)) return project
+
+  const existingChildren = resourcesGroup.children
+  const prefix = inferXcprojResourcesPrefix(resourcesGroup, existingChildren)
+  const firstMembership = existingChildren.find(
+    (child) => Array.isArray(child['target-membership']) && child['target-membership'].length > 0,
+  )?.['target-membership']
+  const targetMembership = firstMembership ? [...firstMembership] : [...extensionResourcePhases]
+
+  const desiredPaths = new Set(entries.map((entry) => `${prefix}${entry.name}`))
+  const retained: XcprojNode[] = []
+  const seenPaths = new Set<string>()
+  for (const child of existingChildren) {
+    if (typeof child.path === 'string' && desiredPaths.has(child.path)) {
+      retained.push(child)
+      seenPaths.add(child.path)
     }
   }
-  return paths
+
+  const additions = [...entries]
+    .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
+    .map((entry) => `${prefix}${entry.name}`)
+    .filter((relPath) => !seenPaths.has(relPath))
+    .map((relPath): XcprojNode => ({
+      path: relPath,
+      'target-membership': [...targetMembership],
+    }))
+
+  resourcesGroup.children = [...retained, ...additions]
+  return project
+}
+
+function nodeTargetsAny(node: XcprojNode, phases: ReadonlySet<string>): boolean {
+  const membership = node['target-membership']
+  if (!Array.isArray(membership)) return false
+  return membership.some((item) => typeof item === 'string' && phases.has(item))
+}
+
+function findExtensionResourcesGroup(
+  nodes: XcprojNode[] | undefined,
+  extPhases: ReadonlySet<string>,
+  appPhases: ReadonlySet<string>,
+  insideExtensionGroup: boolean,
+): XcprojNode | undefined {
+  if (!nodes) return undefined
+  for (const node of nodes) {
+    const isResourcesGroup =
+      node.kind === 'group' && Array.isArray(node.children) && (node.name === 'Resources' || node.path === 'Resources')
+
+    if (isResourcesGroup) {
+      const children = node.children!
+      const hasExtChild = children.some((child) => nodeTargetsAny(child, extPhases))
+      const hasAppChild = children.some((child) => nodeTargetsAny(child, appPhases))
+      if (hasExtChild && !hasAppChild) return node
+      const groupHintsExtension =
+        insideExtensionGroup || (typeof node.path === 'string' && node.path.includes('Extension'))
+      if (children.length === 0 && groupHintsExtension) return node
+    }
+
+    const nextInsideExtension =
+      insideExtensionGroup ||
+      (typeof node.path === 'string' && node.path.includes('Extension')) ||
+      (typeof node.name === 'string' && node.name.includes('Extension'))
+    const found = findExtensionResourcesGroup(node.children, extPhases, appPhases, nextInsideExtension)
+    if (found) return found
+  }
+  return undefined
+}
+
+function inferXcprojResourcesPrefix(group: XcprojNode, children: readonly XcprojNode[]): string {
+  const existingPath = children.find((child) => typeof child.path === 'string')?.path
+  if (existingPath) {
+    const slash = existingPath.lastIndexOf('/')
+    return slash === -1 ? '' : existingPath.slice(0, slash + 1)
+  }
+  if (group.path === 'Resources' || group.path?.endsWith('/Resources')) return ''
+  return 'Resources/'
+}
+
+/** Returns relative `INFOPLIST_FILE` paths for all app/extension targets and for macOS apps. */
+export function findTargetInfoPlistPaths(project: XcprojProject): TargetInfoPlistPaths {
+  const projectSdk = project['build-settings']?.SDKROOT
+  const all = new Set<string>()
+  const macosApp = new Set<string>()
+  for (const target of project.targets ?? []) {
+    const isApp = target['product-type'] === PRODUCT_TYPE_APPLICATION
+    const isExtension = target['product-type'] === PRODUCT_TYPE_APP_EXTENSION
+    if (!isApp && !isExtension) continue
+    const plistPath = target['build-settings']?.INFOPLIST_FILE
+    if (typeof plistPath !== 'string' || !plistPath.trim()) continue
+    all.add(plistPath)
+    const sdk = target['build-settings']?.SDKROOT ?? projectSdk
+    if (isApp && sdk === 'macosx') {
+      macosApp.add(plistPath)
+    }
+  }
+  return { all: [...all], macosApp: [...macosApp] }
+}
+
+/** Returns relative `INFOPLIST_FILE` paths for all macOS `application` targets in the project. */
+export function findMacOsAppInfoPlistPaths(project: XcprojProject): string[] {
+  return findTargetInfoPlistPaths(project).macosApp
 }

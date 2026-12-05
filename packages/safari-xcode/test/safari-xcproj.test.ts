@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import {
   findMacOsAppInfoPlistPaths,
+  findTargetInfoPlistPaths,
   parseXcproj,
   patchXcproj,
+  patchXcprojExtensionResources,
   patchXcprojLocalizations,
   serializeXcproj,
   type XcprojProject,
@@ -273,8 +275,108 @@ describe('patchXcprojLocalizations', () => {
   })
 })
 
-describe('findMacOsAppInfoPlistPaths', () => {
-  it('returns only macOS application Info.plist paths in both, macos-only, and ios-only layouts', () => {
+describe('patchXcprojExtensionResources', () => {
+  it('syncs extension Resources children while preserving order, host-app Resources, and idempotency', () => {
+    const input = project()
+    input.files!.push({
+      kind: 'group',
+      path: 'Shared (Extension)',
+      children: [
+        {
+          kind: 'group',
+          path: '<PROJECT>/Shared (Extension)',
+          name: 'Resources',
+          children: [
+            {
+              path: 'Resources/background.js',
+              'target-membership': ['App Extension (iOS)/resources', 'App Extension (macOS)/resources'],
+            },
+            {
+              path: 'Resources/stale-chunks',
+              'target-membership': ['App Extension (iOS)/resources', 'App Extension (macOS)/resources'],
+            },
+            {
+              path: 'Resources/manifest.json',
+              'target-membership': ['App Extension (iOS)/resources', 'App Extension (macOS)/resources'],
+            },
+          ],
+        },
+        {
+          path: 'BLEBridgeManager.swift',
+          'target-membership': ['App Extension (iOS)/compile-sources', 'App Extension (macOS)/compile-sources'],
+        },
+      ],
+    })
+
+    const entries = [
+      { name: 'background.js', isDirectory: false },
+      { name: 'manifest.json', isDirectory: false },
+      { name: 'icon', isDirectory: true },
+      { name: '_locales', isDirectory: true },
+    ]
+
+    const once = patchXcprojExtensionResources(input, entries)
+    const extResources = once.files![1]!.children![0]!.children!
+    expect(extResources).toEqual([
+      {
+        path: 'Resources/background.js',
+        'target-membership': ['App Extension (iOS)/resources', 'App Extension (macOS)/resources'],
+      },
+      {
+        path: 'Resources/manifest.json',
+        'target-membership': ['App Extension (iOS)/resources', 'App Extension (macOS)/resources'],
+      },
+      {
+        path: 'Resources/_locales',
+        'target-membership': ['App Extension (iOS)/resources', 'App Extension (macOS)/resources'],
+      },
+      {
+        path: 'Resources/icon',
+        'target-membership': ['App Extension (iOS)/resources', 'App Extension (macOS)/resources'],
+      },
+    ])
+
+    // Host app Resources group untouched
+    expect(once.files![0]!.children![0]!.children!.map((c) => c.name ?? c.path)).toEqual([
+      'Main.html',
+      'Icon.png',
+      'Style.css',
+      'Script.js',
+    ])
+
+    // Idempotent
+    expect(patchXcprojExtensionResources(structuredClone(once), entries)).toEqual(once)
+  })
+
+  it('leaves folder-reference Resources entries untouched', () => {
+    const input = project()
+    input.files!.push({
+      kind: 'group',
+      path: 'Shared (Extension)',
+      children: [
+        {
+          path: 'Resources',
+          'target-membership': ['App Extension (iOS)/resources', 'App Extension (macOS)/resources'],
+        },
+      ],
+    })
+
+    const before = structuredClone(input)
+    expect(patchXcprojExtensionResources(input, [{ name: 'manifest.json', isDirectory: false }])).toEqual(before)
+  })
+})
+
+describe('findTargetInfoPlistPaths & findMacOsAppInfoPlistPaths', () => {
+  it('returns all app/extension Info.plist paths and only macOS application paths', () => {
+    expect(findTargetInfoPlistPaths(project())).toEqual({
+      all: [
+        'iOS (App)/Info.plist',
+        'macOS (App)/Info.plist',
+        'iOS (Extension)/Info.plist',
+        'macOS (Extension)/Info.plist',
+      ],
+      macosApp: ['macOS (App)/Info.plist'],
+    })
     expect(findMacOsAppInfoPlistPaths(project())).toEqual(['macOS (App)/Info.plist'])
 
     const macosOnly: XcprojProject = {

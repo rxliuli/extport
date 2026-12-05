@@ -3,18 +3,22 @@ import path from 'node:path'
 import { run } from './exec'
 import { assertValidSafariAppName, inspectExtensionLocales, parseManifestMessageKey } from './safari-i18n'
 import {
-  findMacOsAppInfoPlistPathsInPbx,
+  findTargetInfoPlistPathsInPbx,
+  patchPbxprojExtensionResources,
   patchPbxprojLocalizations,
   patchPbxprojSettings,
   readPbxDocument,
 } from './safari-pbxproj'
 import { writeSetupPage } from './safari-setup-page'
 import {
-  findMacOsAppInfoPlistPaths,
+  findTargetInfoPlistPaths,
   parseXcproj,
   patchXcproj,
+  patchXcprojExtensionResources,
   patchXcprojLocalizations,
   serializeXcproj,
+  type ExtensionResourceEntry,
+  type TargetInfoPlistPaths,
 } from './safari-xcproj'
 
 export type SafariProjectType = 'macos' | 'ios' | 'both'
@@ -43,10 +47,35 @@ export interface ConvertExtensionToXcodeProjectOptions {
   log?: (msg: string) => void
 }
 
+export interface SyncExtensionToXcodeProjectOptions {
+  /** Path to the unpacked web extension directory containing manifest.json. */
+  sourceDir: string
+  /** Path to an existing Xcode project directory containing `<Name>.xcodeproj`. */
+  projectDir: string
+  /**
+   * Optional path to the extension's Resources directory (absolute, or relative
+   * to `projectDir`). Auto-detected when omitted.
+   */
+  resourcesDir?: string
+  /** Marketing version string (e.g. "1.2.3"). */
+  version: string
+  appCategory: string
+  bundleIdentifier: string
+  developmentTeam?: string
+  /** Open the Xcode project after syncing (macOS only). Defaults to false. */
+  openProject?: boolean
+  cwd?: string
+  log?: (msg: string) => void
+}
+
 export interface ConvertedXcodeProject {
   projectDir: string
   xcodeprojPath: string
   projectName: string
+}
+
+export interface SyncedXcodeProject extends ConvertedXcodeProject {
+  resourcesDir: string
 }
 
 async function exists(file: string): Promise<boolean> {
@@ -84,6 +113,112 @@ async function locateGeneratedProject(outputDir: string, expectedName: string): 
   }
 
   throw new Error(`could not find generated .xcodeproj under ${outputDir}`)
+}
+
+const DEFAULT_RESOURCES_CANDIDATES = [
+  path.join('Shared (Extension)', 'Resources'),
+  path.join('macOS (Extension)', 'Resources'),
+  path.join('iOS (Extension)', 'Resources'),
+  'Resources',
+]
+
+async function locateExistingProject(projectDir: string): Promise<ConvertedXcodeProject> {
+  if (!(await exists(projectDir))) {
+    throw new Error(`Safari Xcode project directory does not exist: ${projectDir}`)
+  }
+  const entries = await fs.readdir(projectDir, { withFileTypes: true })
+  const xcodeproj = entries.find((entry) => entry.isDirectory() && entry.name.endsWith('.xcodeproj'))
+  if (!xcodeproj) {
+    throw new Error(`could not find an .xcodeproj bundle inside ${projectDir}`)
+  }
+  return {
+    projectDir,
+    xcodeprojPath: path.join(projectDir, xcodeproj.name),
+    projectName: xcodeproj.name.slice(0, -'.xcodeproj'.length),
+  }
+}
+
+async function resolveExtensionResourcesDir(projectDir: string, override?: string): Promise<string> {
+  if (override) {
+    return path.resolve(projectDir, override)
+  }
+
+  for (const rel of DEFAULT_RESOURCES_CANDIDATES) {
+    const candidate = path.join(projectDir, rel)
+    if (await exists(candidate)) return candidate
+  }
+
+  // Fallback for single-platform projects named `<AppName> Extension/Resources`.
+  const entries = await fs.readdir(projectDir, { withFileTypes: true })
+  for (const entry of entries) {
+    if (!entry.isDirectory() || !entry.name.includes('Extension')) continue
+    const candidate = path.join(projectDir, entry.name, 'Resources')
+    if (await exists(candidate)) return candidate
+  }
+
+  throw new Error(
+    `could not find Safari extension Resources directory inside ${projectDir} (checked ${DEFAULT_RESOURCES_CANDIDATES.join(', ')}) — specify resourcesDir explicitly`,
+  )
+}
+
+/**
+ * Syncs built web extension assets into an existing, hand-maintained Xcode
+ * project (e.g. a Safari extension with custom native Swift code, entitlements,
+ * or Info.plist usage descriptions), and patches its version, bundle ids,
+ * category, and development team without running `safari-web-extension-converter`
+ * or overwriting custom native files / setup pages.
+ */
+export async function syncExtensionToXcodeProject(
+  opts: SyncExtensionToXcodeProjectOptions,
+): Promise<SyncedXcodeProject> {
+  const resolvedSourceDir = opts.cwd ? path.resolve(opts.cwd, opts.sourceDir) : path.resolve(opts.sourceDir)
+  const resolvedProjectDir = opts.cwd ? path.resolve(opts.cwd, opts.projectDir) : path.resolve(opts.projectDir)
+
+  if (!(await exists(resolvedSourceDir))) {
+    throw new Error(`Safari extension build output does not exist: ${resolvedSourceDir}`)
+  }
+
+  const located = await locateExistingProject(resolvedProjectDir)
+  const resourcesDir = await resolveExtensionResourcesDir(located.projectDir, opts.resourcesDir)
+
+  if (resourcesDir === located.projectDir || resourcesDir === resolvedSourceDir) {
+    throw new Error(`Refusing to sync Safari extension resources into unsafe target directory: ${resourcesDir}`)
+  }
+
+  await fs.rm(resourcesDir, { recursive: true, force: true })
+  await fs.mkdir(resourcesDir, { recursive: true })
+  await fs.cp(resolvedSourceDir, resourcesDir, {
+    recursive: true,
+    filter: (src) => path.basename(src) !== '.DS_Store',
+  })
+
+  const syncedEntries = (await fs.readdir(resourcesDir, { withFileTypes: true }))
+    .filter((entry) => entry.name !== '.DS_Store')
+    .map((entry): ExtensionResourceEntry => ({
+      name: entry.name,
+      isDirectory: entry.isDirectory(),
+    }))
+
+  const projectSettings = {
+    appCategory: opts.appCategory,
+    bundleIdentifier: opts.bundleIdentifier,
+    developmentTeam: opts.developmentTeam,
+    version: opts.version,
+    projectVersion: parseProjectVersion(opts.version),
+  }
+
+  const targetInfoPlists = await updateProjectConfig({
+    xcodeprojPath: located.xcodeprojPath,
+    settings: projectSettings,
+    extensionResources: syncedEntries,
+  })
+  await updateInfoPlist(located.projectDir, targetInfoPlists, { hasLocalizedDisplayName: false })
+
+  if (opts.openProject && process.platform === 'darwin') {
+    await run('open', [located.xcodeprojPath], { cwd: opts.cwd, stream: false })
+  }
+
+  return { ...located, resourcesDir }
 }
 
 /**
@@ -143,13 +278,13 @@ export async function convertExtensionToXcodeProject(
     includeInfoPlistStrings: hasLocalizedNames,
   }
 
-  const macosAppInfoPlists = await updateProjectConfig({
+  const targetInfoPlists = await updateProjectConfig({
     xcodeprojPath: located.xcodeprojPath,
     settings: projectSettings,
     localization: localizationOptions,
   })
 
-  await updateInfoPlist(located.projectDir, macosAppInfoPlists, { hasLocalizedDisplayName: hasLocalizedNames })
+  await updateInfoPlist(located.projectDir, targetInfoPlists, { hasLocalizedDisplayName: hasLocalizedNames })
 
   // Cosmetic: a failure here must not fail an otherwise good build.
   const wrote = await writeSetupPage({
@@ -181,20 +316,26 @@ async function updateProjectConfig(options: {
     version: string
     projectVersion: number
   }
-  localization: {
+  localization?: {
     locales: readonly import('./safari-i18n').AppleLocale[]
     developmentLocale: import('./safari-i18n').AppleLocale
     includeScriptJs: boolean
     includeInfoPlistStrings: boolean
   }
-}): Promise<string[]> {
+  extensionResources?: readonly ExtensionResourceEntry[]
+}): Promise<TargetInfoPlistPaths> {
   const xcprojPath = path.join(options.xcodeprojPath, 'project.xcproj')
   if (await exists(xcprojPath)) {
     const project = parseXcproj(await fs.readFile(xcprojPath, 'utf-8'))
     patchXcproj(project, options.settings)
-    patchXcprojLocalizations(project, options.localization)
+    if (options.localization) {
+      patchXcprojLocalizations(project, options.localization)
+    }
+    if (options.extensionResources) {
+      patchXcprojExtensionResources(project, options.extensionResources)
+    }
     await fs.writeFile(xcprojPath, serializeXcproj(project))
-    return findMacOsAppInfoPlistPaths(project)
+    return findTargetInfoPlistPaths(project)
   }
 
   const pbxprojPath = path.join(options.xcodeprojPath, 'project.pbxproj')
@@ -206,21 +347,37 @@ async function updateProjectConfig(options: {
   const doc = await readPbxDocument(pbxprojPath)
   const objects = doc.objects ?? {}
   let next = patchPbxprojSettings(content, objects, options.settings)
-  next = patchPbxprojLocalizations(next, objects, options.localization)
+  if (options.localization) {
+    next = patchPbxprojLocalizations(next, objects, options.localization)
+  }
+  if (options.extensionResources) {
+    next = patchPbxprojExtensionResources(next, objects, options.extensionResources)
+  }
   await fs.writeFile(pbxprojPath, next)
-  return findMacOsAppInfoPlistPathsInPbx(objects)
+  return findTargetInfoPlistPathsInPbx(objects)
 }
 
 async function updateInfoPlist(
   projectDir: string,
-  macosAppInfoPlists: readonly string[],
+  targetInfoPlists: TargetInfoPlistPaths,
   options: { hasLocalizedDisplayName: boolean },
 ): Promise<void> {
   const macosAppPlistSet = new Set(
-    options.hasLocalizedDisplayName ? macosAppInfoPlists.map((rel) => path.resolve(projectDir, rel)) : [],
+    options.hasLocalizedDisplayName ? targetInfoPlists.macosApp.map((rel) => path.resolve(projectDir, rel)) : [],
   )
 
-  const files = await findPlistFiles(projectDir)
+  const files =
+    targetInfoPlists.all.length > 0
+      ? (
+          await Promise.all(
+            targetInfoPlists.all.map(async (rel) => {
+              const full = path.resolve(projectDir, rel)
+              return (await exists(full)) ? full : undefined
+            }),
+          )
+        ).filter((f): f is string => Boolean(f))
+      : await findInfoPlistFiles(projectDir)
+
   for (const file of files) {
     let content = await fs.readFile(file, 'utf-8')
     let changed = false
@@ -249,13 +406,21 @@ async function updateInfoPlist(
   }
 }
 
-async function findPlistFiles(dir: string): Promise<string[]> {
+const SKIPPED_PLIST_DIRS = new Set(['DerivedData', 'build', 'node_modules'])
+const SKIPPED_PLIST_BUNDLE_EXTS = ['.xcodeproj', '.xcworkspace', '.app', '.appex', '.xcarchive', '.framework']
+
+async function findInfoPlistFiles(dir: string): Promise<string[]> {
   const entries = await fs.readdir(dir, { withFileTypes: true })
   const results: string[] = []
   for (const entry of entries) {
     const full = path.join(dir, entry.name)
-    if (entry.isDirectory()) results.push(...(await findPlistFiles(full)))
-    else if (entry.isFile() && entry.name.endsWith('.plist')) results.push(full)
+    if (entry.isDirectory()) {
+      if (SKIPPED_PLIST_DIRS.has(entry.name)) continue
+      if (SKIPPED_PLIST_BUNDLE_EXTS.some((ext) => entry.name.endsWith(ext))) continue
+      results.push(...(await findInfoPlistFiles(full)))
+    } else if (entry.isFile() && entry.name === 'Info.plist') {
+      results.push(full)
+    }
   }
   return results
 }

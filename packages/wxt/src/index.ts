@@ -3,7 +3,7 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 import { assertValidSafariAppName, parseManifestMessageKey, resolveLocalizedAppName } from '@extport/safari-xcode'
 import { addViteConfig, addWxtPlugin, defineWxtModule } from 'wxt/modules'
-import { convertToXcodeProject, type SafariProjectType } from './safari-xcode'
+import { convertToXcodeProject, syncToXcodeProject, type SafariProjectType } from './safari-xcode'
 import { generateProjectConfig, loadProjectConfig, saveProjectConfig } from './project-config'
 
 export interface ExtportSafariOptions {
@@ -19,7 +19,22 @@ export interface ExtportSafariOptions {
   keyId?: string
   /** Defaults to 'both' (macOS and iOS). */
   projectType?: SafariProjectType
-  /** Open the Xcode project after creation. Defaults to false. */
+  /**
+   * Path to an existing hand-maintained Xcode project directory (relative to
+   * the WXT root, e.g. 'apple/PolyBLE'). When set, `wxt build -b safari` skips
+   * `safari-web-extension-converter` and instead syncs the built web assets
+   * into the existing project's extension Resources folder and patches its
+   * build settings, preserving custom Swift files, entitlements, and Info.plist
+   * keys. Also written verbatim to `extport.config.json`'s `safari.projectPath`.
+   */
+  projectPath?: string
+  /**
+   * Optional override for the extension's Resources directory inside
+   * `projectPath` (e.g. 'Shared (Extension)/Resources'). Auto-detected when
+   * omitted. Only used with `projectPath`.
+   */
+  resourcesPath?: string
+  /** Open the Xcode project after creation / sync. Defaults to false. */
   openProject?: boolean
 }
 
@@ -45,6 +60,11 @@ export interface ExtportWxtOptions {
 
 const VIRTUAL_PLUGIN_ID = 'virtual:extport-plugin'
 
+function normalizeRelativePath(value: string | undefined): string | undefined {
+  const trimmed = value?.trim().replace(/\/+$/, '')
+  return trimmed ? trimmed : undefined
+}
+
 /** Pure so it can be tested without booting WXT. */
 export function normalizeOptions(options: ExtportWxtOptions | undefined): {
   extension?: string
@@ -52,7 +72,21 @@ export function normalizeOptions(options: ExtportWxtOptions | undefined): {
   safari?: ExtportSafariOptions
 } {
   const { extension, analytics, safari } = options ?? {}
-  return { extension, analytics: analytics ?? false, safari }
+  if (!safari) {
+    return { extension, analytics: analytics ?? false, safari: undefined }
+  }
+  const { projectPath: rawProjectPath, resourcesPath: rawResourcesPath, ...rest } = safari
+  const projectPath = normalizeRelativePath(rawProjectPath)
+  const resourcesPath = normalizeRelativePath(rawResourcesPath)
+  return {
+    extension,
+    analytics: analytics ?? false,
+    safari: {
+      ...rest,
+      ...(projectPath !== undefined ? { projectPath } : {}),
+      ...(resourcesPath !== undefined ? { resourcesPath } : {}),
+    },
+  }
 }
 
 /**
@@ -178,14 +212,16 @@ export default defineWxtModule<ExtportWxtOptions>({
       localesDirs: [path.join(publicDir, '_locales')],
       packageName,
     })
+    const customProjectPath = safari?.projectPath
     const projectType = safari?.projectType ?? 'both'
-    if (wxt.config.browser === 'safari' && safari && projectName) {
+    if (wxt.config.browser === 'safari' && safari && !customProjectPath && projectName) {
       assertValidSafariAppName(projectName, {
         projectType,
         rawManifestName: wxt.config.manifest.name,
       })
     }
     const outputPath = projectName ? `.output/${projectName}` : undefined
+    const resolvedProjectPath = customProjectPath ?? (wxt.config.browser === 'safari' ? outputPath : undefined)
 
     if (extension || safari) {
       const existing = await loadProjectConfig(wxt.config.root)
@@ -193,13 +229,12 @@ export default defineWxtModule<ExtportWxtOptions>({
         extension,
         safari: safari
           ? {
-              // Only a safari run may write projectPath. Extensions routinely
-              // rename themselves for Safari (`manifest.name = 'Clean for
-              // Twitter'`), so a chrome run resolves a different name and
-              // would record a directory that never gets created — leaving
-              // `extport safari-build` pointed at nothing. Omitting it here
-              // preserves whatever a previous safari run wrote.
-              ...(wxt.config.browser === 'safari' && outputPath ? { projectPath: outputPath } : {}),
+              // When `safari.projectPath` points to an existing native Xcode
+              // project, write it unconditionally. Otherwise only a safari run
+              // may write `.output/<projectName>` because extensions routinely
+              // rename themselves for Safari (`manifest.name`), so a chrome run
+              // would record a directory that never gets created.
+              ...(resolvedProjectPath ? { projectPath: resolvedProjectPath } : {}),
               teamId: safari.developmentTeam,
               issuerId: safari.issuerId,
               keyId: safari.keyId,
@@ -258,7 +293,7 @@ export default defineWxtModule<ExtportWxtOptions>({
     const isDeferredLocalizedName = Boolean(
       wxt.config.manifest.name && parseManifestMessageKey(wxt.config.manifest.name),
     )
-    if (!projectName && !isDeferredLocalizedName) {
+    if (!customProjectPath && !projectName && !isDeferredLocalizedName) {
       wxt.logger.warn(
         '@extport/wxt: cannot name the Xcode project — set `manifest.name` in wxt.config.ts, or "name" in package.json.',
       )
@@ -277,6 +312,28 @@ export default defineWxtModule<ExtportWxtOptions>({
     const openProject = safari.openProject ?? false
 
     wxt.hook('build:done', async (wxt) => {
+      if (customProjectPath) {
+        wxt.logger.info(`Syncing Safari extension into existing Xcode project (${customProjectPath})...`)
+        try {
+          await syncToXcodeProject({
+            projectPath: customProjectPath,
+            resourcesPath: safari.resourcesPath,
+            appCategory,
+            bundleIdentifier,
+            developmentTeam,
+            openProject,
+            rootPath: wxt.config.root,
+            manifestVersion: wxt.config.manifestVersion,
+            log: (msg) => wxt.logger.warn(`@extport/wxt: ${msg}`),
+          })
+          wxt.logger.success(`Synced Safari extension into ${customProjectPath}!`)
+        } catch (error) {
+          wxt.logger.error('Safari Xcode sync failed:', error)
+          throw error
+        }
+        return
+      }
+
       if (process.platform !== 'darwin') {
         const error = new Error('Safari Xcode conversion requires macOS.')
         wxt.logger.error('Safari Xcode conversion is only supported on macOS.', error)

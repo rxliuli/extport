@@ -1,7 +1,12 @@
 import { createHash } from 'node:crypto'
 import { capture } from './exec'
 import type { AppleLocale } from './safari-i18n'
-import type { XcprojLocalizationOptions, XcprojSettings } from './safari-xcproj'
+import type {
+  ExtensionResourceEntry,
+  TargetInfoPlistPaths,
+  XcprojLocalizationOptions,
+  XcprojSettings,
+} from './safari-xcproj'
 
 const PRODUCT_TYPE_APPLICATION = 'com.apple.product-type.application'
 const PRODUCT_TYPE_APP_EXTENSION = 'com.apple.product-type.app-extension'
@@ -396,8 +401,191 @@ export function patchPbxprojLocalizations(
   return next
 }
 
-/** Returns relative `INFOPLIST_FILE` paths for all macOS `application` targets in a `pbxproj`. */
-export function findMacOsAppInfoPlistPathsInPbx(objects: Record<string, PbxObject>): string[] {
+function removeFromObjectListProperty(
+  content: string,
+  objectId: string,
+  property: 'children' | 'files',
+  idsToRemove: ReadonlySet<string>,
+): string {
+  if (idsToRemove.size === 0) return content
+  const blockRe = new RegExp(`(${escapeRegExp(objectId)}(?: \\/\\*[^*]*\\*\\/)? = \\{[\\s\\S]*?\\n\\t\\t\\};)`)
+  return content.replace(blockRe, (block) => {
+    const listRe = new RegExp(`(${property} = \\()([\\s\\S]*?)(\\n\\t\\t\\t\\);)`)
+    return block.replace(listRe, (_m, open: string, body: string, close: string) => {
+      const nextBody = body
+        .split('\n')
+        .filter((line) => {
+          const match = line.match(/^\s*([0-9A-Fa-f]{24})(?:\s*\/\*[^*]*\*\/)?,\s*$/)
+          return !match || !idsToRemove.has(match[1]!)
+        })
+        .join('\n')
+      return `${open}${nextBody}${close}`
+    })
+  })
+}
+
+function removeObjectEntry(content: string, objectId: string): string {
+  const singleLineRe = new RegExp(`\\n?[ \\t]*${escapeRegExp(objectId)}(?: \\/\\*[^*]*\\*\\/)? = \\{[^\\n]*\\};`)
+  if (singleLineRe.test(content)) {
+    return content.replace(singleLineRe, '')
+  }
+  const multiLineRe = new RegExp(
+    `\\n?[ \\t]*${escapeRegExp(objectId)}(?: \\/\\*[^*]*\\*\\/)? = \\{[\\s\\S]*?\\n\\t\\t\\};`,
+  )
+  return content.replace(multiLineRe, '')
+}
+
+/**
+ * Keeps an explicit extension `Resources` `PBXGroup` (and its extension
+ * `PBXResourcesBuildPhase` build files) in sync with the top-level entries
+ * mirrored into `Shared (Extension)/Resources`. Leaves folder references and
+ * host-app `Resources` groups untouched.
+ */
+export function patchPbxprojExtensionResources(
+  content: string,
+  objects: Record<string, PbxObject>,
+  entries: readonly ExtensionResourceEntry[],
+): string {
+  const extPhaseIds: string[] = []
+  const appPhaseIds: string[] = []
+  for (const obj of Object.values(objects)) {
+    if (obj.isa !== 'PBXNativeTarget') continue
+    const phases = (obj.buildPhases ?? []).filter((id) => objects[id]?.isa === 'PBXResourcesBuildPhase')
+    if (obj.productType === PRODUCT_TYPE_APP_EXTENSION) extPhaseIds.push(...phases)
+    else if (obj.productType === PRODUCT_TYPE_APPLICATION) appPhaseIds.push(...phases)
+  }
+  if (extPhaseIds.length === 0) return content
+
+  const extFileRefToBuildFiles = new Map<string, Array<{ phaseId: string; buildFileId: string }>>()
+  for (const phaseId of extPhaseIds) {
+    for (const bfId of objects[phaseId]?.files ?? []) {
+      const bf = objects[bfId]
+      if (bf?.isa !== 'PBXBuildFile' || !bf.fileRef) continue
+      const list = extFileRefToBuildFiles.get(bf.fileRef) ?? []
+      list.push({ phaseId, buildFileId: bfId })
+      extFileRefToBuildFiles.set(bf.fileRef, list)
+    }
+  }
+  const appFileRefs = new Set<string>()
+  for (const phaseId of appPhaseIds) {
+    for (const bfId of objects[phaseId]?.files ?? []) {
+      const bf = objects[bfId]
+      if (bf?.isa === 'PBXBuildFile' && bf.fileRef) appFileRefs.add(bf.fileRef)
+    }
+  }
+
+  const parentByChild = new Map<string, PbxObject>()
+  for (const obj of Object.values(objects)) {
+    if (obj.isa !== 'PBXGroup') continue
+    for (const childId of obj.children ?? []) {
+      parentByChild.set(childId, obj)
+    }
+  }
+
+  const groupEntry = Object.entries(objects).find(([id, obj]) => {
+    if (obj.isa !== 'PBXGroup') return false
+    if (obj.name !== 'Resources' && obj.path !== 'Resources') return false
+    const children = obj.children ?? []
+    const hasExtChild = children.some((childId) => extFileRefToBuildFiles.has(childId))
+    const hasAppChild = children.some((childId) => appFileRefs.has(childId))
+    if (hasExtChild && !hasAppChild) return true
+    if (children.length === 0) {
+      const parent = parentByChild.get(id)
+      return Boolean(
+        obj.path?.includes('Extension') || parent?.path?.includes('Extension') || parent?.name?.includes('Extension'),
+      )
+    }
+    return false
+  })
+  if (!groupEntry) return content
+
+  const [groupId, groupObj] = groupEntry
+  const existingChildren = groupObj.children ?? []
+  const firstChildPath = existingChildren
+    .map((id) => objects[id]?.path)
+    .find((p): p is string => typeof p === 'string' && p.length > 0)
+  const prefix = firstChildPath
+    ? firstChildPath.includes('/')
+      ? firstChildPath.slice(0, firstChildPath.lastIndexOf('/') + 1)
+      : ''
+    : groupObj.path === 'Resources' || groupObj.path?.endsWith('/Resources')
+      ? ''
+      : 'Resources/'
+
+  const desiredByPath = new Map(entries.map((entry) => [`${prefix}${entry.name}`, entry]))
+  const existingPaths = new Set<string>()
+  const staleChildIds = new Set<string>()
+  const staleBuildFilesByPhase = new Map<string, Set<string>>(extPhaseIds.map((id) => [id, new Set()]))
+  const staleBuildFileIds = new Set<string>()
+
+  for (const childId of existingChildren) {
+    const child = objects[childId]
+    if (child?.isa !== 'PBXFileReference' || typeof child.path !== 'string') continue
+    if (desiredByPath.has(child.path)) {
+      existingPaths.add(child.path)
+      continue
+    }
+    if (!extFileRefToBuildFiles.has(childId)) continue
+    staleChildIds.add(childId)
+    for (const { phaseId, buildFileId } of extFileRefToBuildFiles.get(childId) ?? []) {
+      staleBuildFilesByPhase.get(phaseId)?.add(buildFileId)
+      staleBuildFileIds.add(buildFileId)
+    }
+  }
+
+  let next = content
+  if (staleChildIds.size > 0) {
+    next = removeFromObjectListProperty(next, groupId, 'children', staleChildIds)
+    for (const [phaseId, bfIds] of staleBuildFilesByPhase) {
+      next = removeFromObjectListProperty(next, phaseId, 'files', bfIds)
+    }
+    for (const bfId of staleBuildFileIds) {
+      next = removeObjectEntry(next, bfId)
+    }
+    for (const fileRefId of staleChildIds) {
+      next = removeObjectEntry(next, fileRefId)
+    }
+  }
+
+  const usedIds = new Set(Object.keys(objects))
+  const newFileRefs: string[] = []
+  const newBuildFiles: string[] = []
+  const groupAdditions: string[] = []
+  const phaseAdditions = new Map<string, string[]>(extPhaseIds.map((id) => [id, []]))
+
+  const sortedEntries = [...entries].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
+  for (const entry of sortedEntries) {
+    const relPath = `${prefix}${entry.name}`
+    if (existingPaths.has(relPath)) continue
+    const refId = deterministicId(`fileRef:extResource:${relPath}`, usedIds)
+    const fileType = entry.isDirectory ? ' lastKnownFileType = folder;' : ''
+    newFileRefs.push(
+      `\t\t${refId} /* ${entry.name} */ = {isa = PBXFileReference;${fileType} path = ${quote(relPath)}; sourceTree = "<group>"; };`,
+    )
+    groupAdditions.push(`${refId} /* ${entry.name} */`)
+    for (const phaseId of extPhaseIds) {
+      const bfId = deterministicId(`buildFile:extResource:${relPath}:${phaseId}`, usedIds)
+      newBuildFiles.push(
+        `\t\t${bfId} /* ${entry.name} in Resources */ = {isa = PBXBuildFile; fileRef = ${refId} /* ${entry.name} */; };`,
+      )
+      phaseAdditions.get(phaseId)!.push(`${bfId} /* ${entry.name} in Resources */`)
+    }
+  }
+
+  if (groupAdditions.length > 0) {
+    next = appendToObjectListProperty(next, groupId, 'children', groupAdditions)
+    for (const [phaseId, additions] of phaseAdditions) {
+      next = appendToObjectListProperty(next, phaseId, 'files', additions)
+    }
+    next = insertBeforeSectionEnd(next, 'PBXBuildFile', newBuildFiles)
+    next = insertBeforeSectionEnd(next, 'PBXFileReference', newFileRefs)
+  }
+
+  return next
+}
+
+/** Returns relative `INFOPLIST_FILE` paths for all app/extension targets and for macOS apps in a `pbxproj`. */
+export function findTargetInfoPlistPathsInPbx(objects: Record<string, PbxObject>): TargetInfoPlistPaths {
   const projectObj = Object.values(objects).find((obj) => obj.isa === 'PBXProject')
   const projectConfigList = projectObj?.buildConfigurationList ? objects[projectObj.buildConfigurationList] : undefined
   const firstProjectConfig = projectConfigList?.buildConfigurations?.[0]
@@ -405,21 +593,31 @@ export function findMacOsAppInfoPlistPathsInPbx(objects: Record<string, PbxObjec
     : undefined
   const projectSdk = firstProjectConfig?.buildSettings?.SDKROOT
 
-  const paths = new Set<string>()
+  const all = new Set<string>()
+  const macosApp = new Set<string>()
   for (const target of Object.values(objects)) {
-    if (target.isa !== 'PBXNativeTarget' || target.productType !== PRODUCT_TYPE_APPLICATION) continue
+    if (target.isa !== 'PBXNativeTarget') continue
+    const isApp = target.productType === PRODUCT_TYPE_APPLICATION
+    const isExtension = target.productType === PRODUCT_TYPE_APP_EXTENSION
+    if (!isApp && !isExtension) continue
     if (!target.buildConfigurationList) continue
     const list = objects[target.buildConfigurationList]
     if (list?.isa !== 'XCConfigurationList') continue
     for (const configId of list.buildConfigurations ?? []) {
       const settings = objects[configId]?.buildSettings
       if (!settings) continue
+      if (typeof settings.INFOPLIST_FILE !== 'string' || !settings.INFOPLIST_FILE.trim()) continue
+      all.add(settings.INFOPLIST_FILE)
       const sdk = settings.SDKROOT ?? projectSdk
-      if (sdk !== 'macosx') continue
-      if (typeof settings.INFOPLIST_FILE === 'string' && settings.INFOPLIST_FILE.trim()) {
-        paths.add(settings.INFOPLIST_FILE)
+      if (isApp && sdk === 'macosx') {
+        macosApp.add(settings.INFOPLIST_FILE)
       }
     }
   }
-  return [...paths]
+  return { all: [...all], macosApp: [...macosApp] }
+}
+
+/** Returns relative `INFOPLIST_FILE` paths for all macOS `application` targets in a `pbxproj`. */
+export function findMacOsAppInfoPlistPathsInPbx(objects: Record<string, PbxObject>): string[] {
+  return findTargetInfoPlistPathsInPbx(objects).macosApp
 }

@@ -6,6 +6,8 @@ import { afterEach, describe, expect, it } from 'vitest'
 import {
   applyBundleIds,
   findMacOsAppInfoPlistPathsInPbx,
+  findTargetInfoPlistPathsInPbx,
+  patchPbxprojExtensionResources,
   patchPbxprojLocalizations,
   patchPbxprojSettings,
   readPbxDocument,
@@ -354,6 +356,10 @@ describe('resolveBundleIds & applyBundleIds', () => {
       AAAAAAAAAAAAAAAAAAAAA002: { isa: 'PBXBuildFile', fileRef: 'BBBBBBBBBBBBBBBBBBBBB001' },
     }
 
+    expect(findTargetInfoPlistPathsInPbx(objects)).toEqual({
+      all: ['iOS (App)/Info.plist', 'macOS (App)/Info.plist'],
+      macosApp: ['macOS (App)/Info.plist'],
+    })
     expect(findMacOsAppInfoPlistPathsInPbx(objects)).toEqual(['macOS (App)/Info.plist'])
 
     let patched = patchPbxprojSettings(raw, objects, SETTINGS)
@@ -497,5 +503,139 @@ describe.skipIf(!isDarwin)('patchPbxprojSettings & patchPbxprojLocalizations (ve
     expect(
       Object.values(afterObjects).find((obj) => obj.isa === 'PBXVariantGroup' && obj.name === 'InfoPlist.strings'),
     ).toBeUndefined()
+  })
+
+  it('syncs extension Resources PBXGroup entries (adds folders/files, removes stale ones) and passes plutil -lint', async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), 'extport-pbx-extres-'))
+    tempDirs.push(dir)
+    const pbxPath = path.join(dir, 'project.pbxproj')
+    const raw = `// !$*UTF8*$!
+{
+\tarchiveVersion = 1;
+\tclasses = {
+\t};
+\tobjectVersion = 77;
+\tobjects = {
+
+/* Begin PBXBuildFile section */
+\t\tAAAAAAAAAAAAAAAAAAAAA001 /* Main.html in Resources */ = {isa = PBXBuildFile; fileRef = BBBBBBBBBBBBBBBBBBBBB001 /* Main.html */; };
+\t\tAAAAAAAAAAAAAAAAAAAAA101 /* manifest.json in Resources */ = {isa = PBXBuildFile; fileRef = CCCCCCCCCCCCCCCCCCCCC101 /* manifest.json */; };
+\t\tAAAAAAAAAAAAAAAAAAAAA102 /* stale.js in Resources */ = {isa = PBXBuildFile; fileRef = CCCCCCCCCCCCCCCCCCCCC102 /* stale.js */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+\t\tCCCCCCCCCCCCCCCCCCCCC001 /* Base */ = {isa = PBXFileReference; lastKnownFileType = text.html; name = Base; path = Base.lproj/Main.html; sourceTree = "<group>"; };
+\t\tCCCCCCCCCCCCCCCCCCCCC101 /* manifest.json */ = {isa = PBXFileReference; path = Resources/manifest.json; sourceTree = "<group>"; };
+\t\tCCCCCCCCCCCCCCCCCCCCC102 /* stale.js */ = {isa = PBXFileReference; path = Resources/stale.js; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXGroup section */
+\t\t222222222222222222222001 /* Resources */ = {
+\t\t\tisa = PBXGroup;
+\t\t\tchildren = (
+\t\t\t\tBBBBBBBBBBBBBBBBBBBBB001 /* Main.html */,
+\t\t\t);
+\t\t\tpath = Resources;
+\t\t\tsourceTree = "<group>";
+\t\t};
+\t\t222222222222222222222101 /* Resources */ = {
+\t\t\tisa = PBXGroup;
+\t\t\tchildren = (
+\t\t\t\tCCCCCCCCCCCCCCCCCCCCC101 /* manifest.json */,
+\t\t\t\tCCCCCCCCCCCCCCCCCCCCC102 /* stale.js */,
+\t\t\t);
+\t\t\tname = Resources;
+\t\t\tpath = "Shared (Extension)";
+\t\t\tsourceTree = "<group>";
+\t\t};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+\t\tDDDDDDDDDDDDDDDDDDDDD001 /* App (macOS) */ = {
+\t\t\tisa = PBXNativeTarget;
+\t\t\tbuildPhases = (
+\t\t\t\t111111111111111111111001 /* Resources */,
+\t\t\t);
+\t\t\tname = "App (macOS)";
+\t\t\tproductType = "com.apple.product-type.application";
+\t\t};
+\t\tDDDDDDDDDDDDDDDDDDDDD002 /* App Extension (macOS) */ = {
+\t\t\tisa = PBXNativeTarget;
+\t\t\tbuildPhases = (
+\t\t\t\t111111111111111111111101 /* Resources */,
+\t\t\t);
+\t\t\tname = "App Extension (macOS)";
+\t\t\tproductType = "com.apple.product-type.app-extension";
+\t\t};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+\t\t000000000000000000000001 /* Project object */ = {
+\t\t\tisa = PBXProject;
+\t\t\tmainGroup = 222222222222222222222001;
+\t\t};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+\t\t111111111111111111111001 /* Resources */ = {
+\t\t\tisa = PBXResourcesBuildPhase;
+\t\t\tfiles = (
+\t\t\t\tAAAAAAAAAAAAAAAAAAAAA001 /* Main.html in Resources */,
+\t\t\t);
+\t\t};
+\t\t111111111111111111111101 /* Resources */ = {
+\t\t\tisa = PBXResourcesBuildPhase;
+\t\t\tfiles = (
+\t\t\t\tAAAAAAAAAAAAAAAAAAAAA101 /* manifest.json in Resources */,
+\t\t\t\tAAAAAAAAAAAAAAAAAAAAA102 /* stale.js in Resources */,
+\t\t\t);
+\t\t};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXVariantGroup section */
+\t\tBBBBBBBBBBBBBBBBBBBBB001 /* Main.html */ = {
+\t\t\tisa = PBXVariantGroup;
+\t\t\tchildren = (
+\t\t\t\tCCCCCCCCCCCCCCCCCCCCC001 /* Base */,
+\t\t\t);
+\t\t\tname = Main.html;
+\t\t\tsourceTree = "<group>";
+\t\t};
+/* End PBXVariantGroup section */
+\t};
+\trootObject = 000000000000000000000001 /* Project object */;
+}
+`
+    await writeFile(pbxPath, raw)
+    const initialObjects = (await readPbxDocument(pbxPath)).objects!
+    const entries = [
+      { name: 'manifest.json', isDirectory: false },
+      { name: 'background.js', isDirectory: false },
+      { name: 'icon', isDirectory: true },
+    ]
+
+    const patched = patchPbxprojExtensionResources(raw, initialObjects, entries)
+    await writeFile(pbxPath, patched)
+    execFileSync('plutil', ['-lint', pbxPath])
+
+    const afterObjects = (await readPbxDocument(pbxPath)).objects!
+    const extGroupPaths = (afterObjects['222222222222222222222101']!.children ?? []).map((id) => afterObjects[id]?.path)
+    expect(extGroupPaths).toEqual(['Resources/manifest.json', 'Resources/background.js', 'Resources/icon'])
+
+    const extPhasePaths = (afterObjects['111111111111111111111101']!.files ?? []).map(
+      (bfId) => afterObjects[afterObjects[bfId]!.fileRef!]?.path,
+    )
+    expect(extPhasePaths).toEqual(['Resources/manifest.json', 'Resources/background.js', 'Resources/icon'])
+    expect(afterObjects['CCCCCCCCCCCCCCCCCCCCC102']).toBeUndefined()
+    expect(afterObjects['AAAAAAAAAAAAAAAAAAAAA102']).toBeUndefined()
+
+    // Directory reference gets lastKnownFileType = folder
+    expect(patched).toContain('lastKnownFileType = folder; path = "Resources/icon";')
+
+    // Host app Resources group untouched
+    expect(afterObjects['222222222222222222222001']!.children).toEqual(['BBBBBBBBBBBBBBBBBBBBB001'])
+
+    // Idempotent
+    expect(patchPbxprojExtensionResources(patched, afterObjects, entries)).toBe(patched)
   })
 })
