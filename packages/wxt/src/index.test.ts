@@ -267,4 +267,77 @@ describe('extport WXT module safari.projectPath mode', () => {
     expect(xcproj.targets[0]['build-settings'].CURRENT_PROJECT_VERSION).toBe('102')
     expect(xcproj.targets[1]['build-settings'].PRODUCT_BUNDLE_IDENTIFIER).toBe('com.rxliuli.polyble.Extension')
   })
+
+  it('skips Safari Xcode sync in dev mode (command === "serve") and honors custom wxt.config.outDir on build', async () => {
+    const root = await mkdtemp(path.join(tmpdir(), 'extport-wxt-dev-outdir-'))
+    tempDirs.push(root)
+
+    await writeFile(path.join(root, 'package.json'), JSON.stringify({ name: 'polyble', version: '0.2.0' }))
+    const customOutDir = path.join(root, 'dist', 'safari-mv3')
+    await mkdir(customOutDir, { recursive: true })
+    await writeFile(path.join(customOutDir, 'manifest.json'), JSON.stringify({ name: 'PolyBLE', version: '0.2.0' }))
+    await writeFile(path.join(customOutDir, 'background.js'), '/* custom-outdir */')
+
+    const projDir = path.join(root, 'apple', 'PolyBLE')
+    const xcodeproj = path.join(projDir, 'PolyBLE.xcodeproj')
+    const resDir = path.join(projDir, 'Shared (Extension)', 'Resources')
+    await mkdir(xcodeproj, { recursive: true })
+    await mkdir(resDir, { recursive: true })
+    await writeFile(path.join(xcodeproj, 'project.xcproj'), JSON.stringify({ targets: [], 'build-settings': {} }))
+
+    const devHooks: Record<string, unknown[]> = {}
+    await extportModule.setup!(
+      {
+        config: {
+          root,
+          browser: 'safari',
+          command: 'serve',
+          manifestVersion: 3,
+          outDir: path.join(root, 'dist', 'safari-mv3-dev'),
+          publicDir: path.join(root, 'public'),
+          manifest: { name: 'PolyBLE' },
+        },
+        logger: { info: () => {}, warn: () => {}, success: () => {}, error: () => {} },
+        hook: (name: string, fn: unknown) => {
+          ;(devHooks[name] ??= []).push(fn)
+        },
+      } as never,
+      {
+        safari: {
+          projectPath: 'apple/PolyBLE',
+          appCategory: 'public.app-category.utilities',
+          bundleIdentifier: 'com.rxliuli.polyble',
+        },
+      },
+    )
+    expect(devHooks['build:done']).toBeUndefined()
+
+    const buildHooks: Record<string, Array<(wxt: unknown) => Promise<void>>> = {}
+    const buildWxt = {
+      config: {
+        root,
+        browser: 'safari',
+        command: 'build',
+        manifestVersion: 3,
+        outDir: customOutDir,
+        outBaseDir: path.join(root, 'dist'),
+        publicDir: path.join(root, 'public'),
+        manifest: { name: 'PolyBLE' },
+      },
+      logger: { info: () => {}, warn: () => {}, success: () => {}, error: () => {} },
+      hook: (name: string, fn: (wxt: unknown) => Promise<void>) => {
+        ;(buildHooks[name] ??= []).push(fn)
+      },
+    }
+    await extportModule.setup!(buildWxt as never, {
+      safari: {
+        projectPath: 'apple/PolyBLE',
+        appCategory: 'public.app-category.utilities',
+        bundleIdentifier: 'com.rxliuli.polyble',
+      },
+    })
+    expect(buildHooks['build:done']).toHaveLength(1)
+    await buildHooks['build:done']![0]!(buildWxt)
+    expect(await readFile(path.join(resDir, 'background.js'), 'utf-8')).toBe('/* custom-outdir */')
+  })
 })

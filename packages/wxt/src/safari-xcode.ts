@@ -12,6 +12,10 @@ export interface ConvertToXcodeProjectOptions {
   openProject: boolean
   rootPath: string
   manifestVersion: number
+  /** Actual WXT target output directory (defaults to `.output/safari-mv<v>`). */
+  outDir?: string
+  /** Actual WXT base output directory (defaults to `.output`). */
+  outBaseDir?: string
 }
 
 export interface SyncToXcodeProjectOptions {
@@ -23,6 +27,8 @@ export interface SyncToXcodeProjectOptions {
   openProject: boolean
   rootPath: string
   manifestVersion: number
+  /** Actual WXT target output directory (defaults to `.output/safari-mv<v>`). */
+  outDir?: string
 }
 
 async function readPackageVersion(rootPath: string): Promise<string> {
@@ -40,10 +46,12 @@ export async function convertToXcodeProject(
   opts: ConvertToXcodeProjectOptions & { log?: (msg: string) => void },
 ): Promise<void> {
   const version = await readPackageVersion(opts.rootPath)
+  const sourceDir = opts.outDir ?? `.output/safari-mv${opts.manifestVersion}`
+  const outputDir = opts.outBaseDir ?? '.output'
 
   await convertExtensionToXcodeProject({
-    sourceDir: `.output/safari-mv${opts.manifestVersion}`,
-    outputDir: '.output',
+    sourceDir,
+    outputDir,
     projectName: opts.projectName,
     appName: opts.projectName,
     version,
@@ -67,9 +75,10 @@ export async function syncToXcodeProject(
   opts: SyncToXcodeProjectOptions & { log?: (msg: string) => void },
 ): Promise<void> {
   const version = await readPackageVersion(opts.rootPath)
+  const sourceDir = opts.outDir ?? `.output/safari-mv${opts.manifestVersion}`
 
   await syncExtensionToXcodeProject({
-    sourceDir: `.output/safari-mv${opts.manifestVersion}`,
+    sourceDir,
     projectDir: opts.projectPath,
     resourcesDir: opts.resourcesPath,
     version,

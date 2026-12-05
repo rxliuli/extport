@@ -220,7 +220,10 @@ export default defineWxtModule<ExtportWxtOptions>({
         rawManifestName: wxt.config.manifest.name,
       })
     }
-    const outputPath = projectName ? `.output/${projectName}` : undefined
+    const outBaseRel = (
+      wxt.config.outBaseDir ? path.relative(wxt.config.root, wxt.config.outBaseDir) || '.output' : '.output'
+    ).replaceAll('\\', '/')
+    const outputPath = projectName ? `${outBaseRel}/${projectName}` : undefined
     const resolvedProjectPath = customProjectPath ?? (wxt.config.browser === 'safari' ? outputPath : undefined)
 
     if (extension || safari) {
@@ -279,8 +282,11 @@ export default defineWxtModule<ExtportWxtOptions>({
       })
     }
 
-    // --- Safari → Xcode conversion (safari builds only).
+    // --- Safari → Xcode conversion / sync (safari production builds only;
+    // `wxt -b safari` dev mode writes HMR bundles to `safari-mv*-dev` and must
+    // not fail or overwrite committed Xcode projects).
     if (wxt.config.browser !== 'safari') return
+    if (wxt.config.command === 'serve') return
     if (!safari) return
 
     const { appCategory, bundleIdentifier, developmentTeam } = safari
@@ -312,6 +318,10 @@ export default defineWxtModule<ExtportWxtOptions>({
     const openProject = safari.openProject ?? false
 
     wxt.hook('build:done', async (wxt) => {
+      const builtOutDir =
+        wxt.config.outDir ?? path.join(wxt.config.root, `.output/safari-mv${wxt.config.manifestVersion}`)
+      const builtOutBaseDir = wxt.config.outBaseDir ?? path.join(wxt.config.root, '.output')
+
       if (customProjectPath) {
         wxt.logger.info(`Syncing Safari extension into existing Xcode project (${customProjectPath})...`)
         try {
@@ -324,6 +334,7 @@ export default defineWxtModule<ExtportWxtOptions>({
             openProject,
             rootPath: wxt.config.root,
             manifestVersion: wxt.config.manifestVersion,
+            outDir: builtOutDir,
             log: (msg) => wxt.logger.warn(`@extport/wxt: ${msg}`),
           })
           wxt.logger.success(`Synced Safari extension into ${customProjectPath}!`)
@@ -343,7 +354,7 @@ export default defineWxtModule<ExtportWxtOptions>({
       // If `_locales/` was generated during the build (not present in `publicDir` at setup time),
       // resolve `manifest.name` now against the built output and sync `extport.config.json`.
       if (!projectName) {
-        const builtLocalesDir = path.join(wxt.config.root, `.output/safari-mv${wxt.config.manifestVersion}`, '_locales')
+        const builtLocalesDir = path.join(builtOutDir, '_locales')
         projectName = await resolveProjectName({
           manifestName: wxt.config.manifest.name,
           defaultLocale: wxt.config.manifest.default_locale,
@@ -363,7 +374,7 @@ export default defineWxtModule<ExtportWxtOptions>({
         const { config, changed } = generateProjectConfig(existing, {
           extension,
           safari: {
-            projectPath: `.output/${projectName}`,
+            projectPath: `${outBaseRel}/${projectName}`,
             teamId: safari.developmentTeam,
             issuerId: safari.issuerId,
             keyId: safari.keyId,
@@ -386,6 +397,8 @@ export default defineWxtModule<ExtportWxtOptions>({
           openProject,
           rootPath: wxt.config.root,
           manifestVersion: wxt.config.manifestVersion,
+          outDir: builtOutDir,
+          outBaseDir: builtOutBaseDir,
           log: (msg) => wxt.logger.warn(`@extport/wxt: ${msg}`),
         })
         wxt.logger.success('Xcode project created successfully!')
