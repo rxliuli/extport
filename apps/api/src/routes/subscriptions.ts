@@ -1,5 +1,5 @@
 import { isValidHttpUrl } from '@extport/shared'
-import { and, desc, eq, gte, inArray, isNotNull, lt, or, sql } from 'drizzle-orm'
+import { and, desc, eq, gte, inArray, isNotNull, or, sql } from 'drizzle-orm'
 import { Hono } from 'hono'
 import { describeRoute, validator } from 'hono-openapi'
 import * as v from 'valibot'
@@ -85,12 +85,7 @@ route.get(
       if (sep === -1) return c.json({ error: 'cursor must be "createdAt~id"' }, 400)
       const createdAt = cursor.slice(0, sep)
       const id = cursor.slice(sep + 1)
-      filters.push(
-        or(
-          lt(subscriptions.createdAt, createdAt),
-          and(eq(subscriptions.createdAt, createdAt), lt(subscriptions.id, id)),
-        )!,
-      )
+      filters.push(sql`(${subscriptions.createdAt}, ${subscriptions.id}) < (${createdAt}, ${id})`)
     }
 
     const rows = await db
@@ -225,6 +220,40 @@ route.get(
   },
 )
 
+/**
+ * Point-lookup WHERE clause for matching subscriptions by externalUserId and/or
+ * case-insensitive email without falling back to an extension- or tenant-wide
+ * scan. SQLite's planner otherwise prefers the `(tenant_id, extension_id)`
+ * prefix over an `OR` or expression index; unary `+` on the outer filter forces
+ * it to drive from the selective index (or UNION of selective indexes).
+ */
+function subscriptionIdentityFilter(
+  tenantId: string,
+  lookup: { extensionId?: string; externalUserId?: string; email?: string },
+) {
+  const outerScope = lookup.extensionId
+    ? and(sql`+${subscriptions.tenantId} = ${tenantId}`, sql`+${subscriptions.extensionId} = ${lookup.extensionId}`)!
+    : sql`+${subscriptions.tenantId} = ${tenantId}`
+
+  if (lookup.externalUserId && lookup.email) {
+    const userBranch = lookup.extensionId
+      ? sql`SELECT id FROM subscriptions WHERE tenant_id = ${tenantId} AND extension_id = ${lookup.extensionId} AND external_user_id = ${lookup.externalUserId}`
+      : sql`SELECT id FROM subscriptions WHERE tenant_id = ${tenantId} AND external_user_id = ${lookup.externalUserId}`
+    const emailBranch = sql`SELECT id FROM subscriptions WHERE lower(buyer_email) = lower(${lookup.email})`
+    return and(outerScope, sql`${subscriptions.id} IN (${userBranch} UNION ${emailBranch})`)!
+  }
+  if (lookup.externalUserId) {
+    return lookup.extensionId
+      ? and(
+          eq(subscriptions.tenantId, tenantId),
+          eq(subscriptions.extensionId, lookup.extensionId),
+          eq(subscriptions.externalUserId, lookup.externalUserId),
+        )!
+      : and(eq(subscriptions.tenantId, tenantId), eq(subscriptions.externalUserId, lookup.externalUserId))!
+  }
+  return and(outerScope, sql`lower(${subscriptions.buyerEmail}) = lower(${lookup.email!})`)!
+}
+
 const entitlementsQuerySchema = v.object({
   extensionId: extensionIdField,
   externalUserId: v.optional(v.pipe(v.string(), v.trim(), v.maxLength(255))),
@@ -262,17 +291,11 @@ route.get(
       .where(and(eq(extensions.id, query.extensionId), eq(extensions.tenantId, tenant.id)))
     if (!extension) return c.json({ error: 'extension not found' }, 404)
 
-    const matchClauses = []
-    if (externalUserId) matchClauses.push(eq(subscriptions.externalUserId, externalUserId))
-    if (email) matchClauses.push(sql`lower(${subscriptions.buyerEmail}) = lower(${email})`)
-
     const rows = await db
       .select({ subscription: subscriptions, plan: plans })
       .from(subscriptions)
       .innerJoin(plans, eq(subscriptions.planId, plans.id))
-      .where(
-        and(eq(subscriptions.tenantId, tenant.id), eq(subscriptions.extensionId, extension.id), or(...matchClauses)!),
-      )
+      .where(subscriptionIdentityFilter(tenant.id, { extensionId: extension.id, externalUserId, email }))
 
     const best = pickBestSubscription(rows)
     return c.json(formatSubscriptionEntitlement(best))
@@ -382,17 +405,17 @@ route.post(
 
     const externalUserId = body.externalUserId || undefined
     const email = body.email || undefined
-    const matchClauses = []
-    if (externalUserId) matchClauses.push(eq(subscriptions.externalUserId, externalUserId))
-    if (email) matchClauses.push(sql`lower(${subscriptions.buyerEmail}) = lower(${email})`)
 
     let reusableCustomerId: string | null = null
-    if (matchClauses.length > 0) {
+    if (externalUserId || email) {
       const [priorWithCustomer] = await db
         .select({ stripeCustomerId: subscriptions.stripeCustomerId })
         .from(subscriptions)
         .where(
-          and(eq(subscriptions.tenantId, tenant.id), isNotNull(subscriptions.stripeCustomerId), or(...matchClauses)!),
+          and(
+            subscriptionIdentityFilter(tenant.id, { externalUserId, email }),
+            isNotNull(subscriptions.stripeCustomerId),
+          ),
         )
         .orderBy(desc(subscriptions.createdAt), desc(subscriptions.id))
         .limit(1)
@@ -404,18 +427,12 @@ route.post(
     const cancelUrl = body.cancelUrl ?? `${portalBase}/portal`
 
     try {
-      if (matchClauses.length > 0) {
+      if (externalUserId || email) {
         const existingExtSubs = await db
           .select({ subscription: subscriptions, plan: plans })
           .from(subscriptions)
           .innerJoin(plans, eq(subscriptions.planId, plans.id))
-          .where(
-            and(
-              eq(subscriptions.tenantId, tenant.id),
-              eq(subscriptions.extensionId, extension.id),
-              or(...matchClauses)!,
-            ),
-          )
+          .where(subscriptionIdentityFilter(tenant.id, { extensionId: extension.id, externalUserId, email }))
 
         const entitled = existingExtSubs.filter((r) => isSubscriptionEntitled(r.subscription))
         if (entitled.length > 0) {
@@ -495,21 +512,11 @@ route.post(
       if (!extension) return c.json({ error: 'extension not found' }, 404)
     }
 
-    const matchClauses = []
-    if (externalUserId) matchClauses.push(eq(subscriptions.externalUserId, externalUserId))
-    if (email) matchClauses.push(sql`lower(${subscriptions.buyerEmail}) = lower(${email})`)
-
     const rows = await db
       .select({ subscription: subscriptions, plan: plans })
       .from(subscriptions)
       .innerJoin(plans, eq(subscriptions.planId, plans.id))
-      .where(
-        and(
-          eq(subscriptions.tenantId, tenant.id),
-          ...(body.extensionId ? [eq(subscriptions.extensionId, body.extensionId)] : []),
-          or(...matchClauses)!,
-        ),
-      )
+      .where(subscriptionIdentityFilter(tenant.id, { extensionId: body.extensionId, externalUserId, email }))
 
     const best = pickBestSubscription(rows)
     if (!best) {

@@ -1,5 +1,5 @@
 import { newId } from '@extport/shared'
-import { and, desc, eq, gte, inArray, lt, ne, or, sql } from 'drizzle-orm'
+import { and, desc, eq, gte, inArray, ne, or, sql } from 'drizzle-orm'
 import { Hono } from 'hono'
 import { describeRoute, validator } from 'hono-openapi'
 import * as v from 'valibot'
@@ -52,13 +52,14 @@ route.get(
       )
     }
     // Keyset cursor "createdAt~id": strictly older rows, with the random id
-    // as a stable tiebreak for rows created in the same millisecond.
+    // as a stable tiebreak for rows created in the same millisecond. Row-value
+    // comparison lets SQLite seek directly in `(tenant_id, created_at, id)`.
     if (cursor) {
       const sep = cursor.lastIndexOf('~')
       if (sep === -1) return c.json({ error: 'cursor must be "createdAt~id"' }, 400)
       const createdAt = cursor.slice(0, sep)
       const id = cursor.slice(sep + 1)
-      filters.push(or(lt(licenses.createdAt, createdAt), and(eq(licenses.createdAt, createdAt), lt(licenses.id, id)))!)
+      filters.push(sql`(${licenses.createdAt}, ${licenses.id}) < (${createdAt}, ${id})`)
     }
 
     const rows = await db

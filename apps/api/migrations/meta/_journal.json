@@ -281,6 +281,13 @@
       "when": 1795500147061,
       "tag": "0039_light_starjammers",
       "breakpoints": true
+    },
+    {
+      "idx": 40,
+      "version": "6",
+      "when": 1796570391705,
+      "tag": "0040_d1_batch1_indexes",
+      "breakpoints": true
     }
   ]
 }

@@ -1,4 +1,5 @@
 import type { TargetError, TenantSettings } from '@extport/shared'
+import { sql } from 'drizzle-orm'
 import { index, integer, primaryKey, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core'
 
 // No SQL-level FOREIGN KEY constraints anywhere in this schema — every
@@ -458,11 +459,15 @@ export const licenses = sqliteTable(
   },
   (t) => [
     uniqueIndex('licenses_key_idx').on(t.key),
-    index('licenses_tenant_idx').on(t.tenantId),
-    index('licenses_buyer_idx').on(t.tenantId, t.buyerEmail),
+    // Serves tenant-scoped listings (ORDER BY created_at DESC, id DESC + keyset
+    // cursor) and /licenses/overview's 60-day range scan without a temp B-tree.
+    index('licenses_tenant_created_idx').on(t.tenantId, t.createdAt, t.id),
+    // Case-insensitive lookup for the cross-tenant buyer portal (ORDER BY
+    // created_at DESC, id DESC) and tenant entitlement/checkout email matches.
+    index('licenses_buyer_email_lower_idx').on(sql`lower(${t.buyerEmail})`, t.createdAt, t.id),
     index('licenses_tenant_external_user_idx').on(t.tenantId, t.externalUserId),
-    // Keyset pagination for the dashboard's license list.
-    index('licenses_plan_created_idx').on(t.planId, t.createdAt),
+    // Keyset pagination for plan-filtered license listings.
+    index('licenses_plan_created_idx').on(t.planId, t.createdAt, t.id),
     // Webhook idempotency + refund lookup. SQLite unique indexes admit any
     // number of NULLs, so manual licenses (no sourceRef) are unaffected.
     uniqueIndex('licenses_source_ref_idx').on(t.sourceRef),
@@ -557,10 +562,12 @@ export const subscriptions = sqliteTable(
     ...timestamps,
   },
   (t) => [
-    index('subscriptions_tenant_idx').on(t.tenantId),
-    index('subscriptions_ext_created_idx').on(t.extensionId, t.createdAt),
+    index('subscriptions_tenant_created_idx').on(t.tenantId, t.createdAt, t.id),
+    index('subscriptions_ext_created_idx').on(t.extensionId, t.createdAt, t.id),
     index('subscriptions_ext_user_idx').on(t.tenantId, t.extensionId, t.externalUserId),
-    index('subscriptions_ext_email_idx').on(t.tenantId, t.extensionId, t.buyerEmail),
+    // Case-insensitive lookup for the cross-tenant buyer portal and
+    // server-side entitlement/checkout email matches.
+    index('subscriptions_buyer_email_lower_idx').on(sql`lower(${t.buyerEmail})`, t.createdAt, t.id),
     uniqueIndex('subscriptions_stripe_sub_idx').on(t.stripeSubscriptionId),
     uniqueIndex('subscriptions_checkout_session_idx').on(t.checkoutSessionId),
   ],
@@ -655,7 +662,11 @@ export const magicLinks = sqliteTable(
     expiresAt: text('expires_at').notNull(),
     createdAt: text('created_at').notNull().$defaultFn(now),
   },
-  (t) => [uniqueIndex('magic_links_code_idx').on(t.codeHash), index('magic_links_email_idx').on(t.email)],
+  (t) => [
+    uniqueIndex('magic_links_code_idx').on(t.codeHash),
+    // Serves the per-email magic-link throttle (`WHERE lower(email) = lower(?) AND created_at > ?`).
+    index('magic_links_email_lower_created_idx').on(sql`lower(${t.email})`, t.createdAt),
+  ],
 )
 
 export const buyerSessions = sqliteTable(
@@ -694,15 +705,14 @@ export const analyticsInstalls = sqliteTable(
   },
   (t) => [
     primaryKey({ columns: [t.extensionId, t.installId] }),
-    // The nightly installs rollup scans by first_seen, and any future
-    // per-install question ("of the June installs, how many are still
-    // active?") reads one extension's rows in first_seen order.
-    //
-    // There is deliberately no index on last_seen any more: its only reader
-    // was the departure-confirmation scan, removed 2026-09-11 (see
-    // docs/analytics-design.md). A dead index on the hottest write path is
-    // pure amplification — this table's indexes are most of its write cost.
-    index('analytics_installs_ext_first_idx').on(t.extensionId, t.firstSeen),
+    // Covering index for the nightly installs rollup (`WHERE first_seen = ?
+    // GROUP BY tenant_id, extension_id, browser`). Replaces the unused
+    // (extension_id, first_seen) index — leading with `first_seen` turns a
+    // nightly full-table scan of the entire install history into an index-only
+    // read of yesterday's new installs, with zero extra write amplification
+    // (returning-user daily pings only update last_seen/last_version, which
+    // aren't in this index).
+    index('analytics_installs_first_seen_idx').on(t.firstSeen, t.tenantId, t.extensionId, t.browser),
   ],
 )
 

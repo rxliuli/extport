@@ -32,7 +32,7 @@ function toActivityRows(rows: Record<string, string>[], hasDimValue: boolean): A
     browser: r.browser ?? '',
     // Mirrors the D1 side's coalesce(col, 'unknown'): a ping whose os or
     // language couldn't be parsed still has to land in some bucket.
-    dimValue: hasDimValue ? (r.dim_value || 'unknown') : '',
+    dimValue: hasDimValue ? r.dim_value || 'unknown' : '',
     count: Number(r.n ?? 0),
   }))
 }
@@ -55,19 +55,74 @@ async function readActivity(waeQuery: WaeQuery, where: string, dim: Dim | null):
   return toActivityRows(rows, dim !== null)
 }
 
-/** Upsert one metric column without disturbing the others already on the row. */
-function upsertMetric(db: Db, metric: 'dau' | 'wau', date: string, dim: string, rows: ActivityRow[]) {
-  return rows.map((r) =>
-    toD1(
-      db,
-      sql`
-        INSERT INTO analytics_daily (tenant_id, extension_id, date, browser, dim, dim_value, ${sql.raw(metric)})
-        VALUES (${r.tenantId}, ${r.extensionId}, ${date}, ${r.browser}, ${dim}, ${r.dimValue}, ${r.count})
-        ON CONFLICT (extension_id, date, browser, dim, dim_value)
-        DO UPDATE SET ${sql.raw(metric)} = excluded.${sql.raw(metric)}
-      `,
-    ),
-  )
+interface MergedDailyRow {
+  tenantId: string
+  extensionId: string
+  browser: string
+  dim: string
+  dimValue: string
+  dau: number
+  wau: number
+}
+
+// D1 caps bound parameters at 100 per statement; each row binds 8 columns
+// (tenant_id, extension_id, date, browser, dim, dim_value, dau, wau).
+const DAILY_INSERT_CHUNK_SIZE = 12
+
+/**
+ * Merge all (dau, wau) rows for the day in memory and emit multi-row INSERTs.
+ *
+ * The rollup batch deletes `yesterday` first, so every merged key is a fresh
+ * insert — combining dau + wau onto one row avoids a second per-row ON CONFLICT
+ * pass (~10k single-row statements + ~8k redundant wau write ops per night →
+ * ~450 multi-row INSERTs with zero conflict lookups).
+ */
+function insertMergedMetrics(db: Db, date: string, rows: MergedDailyRow[]) {
+  const statements = []
+  for (let i = 0; i < rows.length; i += DAILY_INSERT_CHUNK_SIZE) {
+    const chunk = rows.slice(i, i + DAILY_INSERT_CHUNK_SIZE)
+    const values = sql.join(
+      chunk.map(
+        (r) =>
+          sql`(${r.tenantId}, ${r.extensionId}, ${date}, ${r.browser}, ${r.dim}, ${r.dimValue}, ${r.dau}, ${r.wau})`,
+      ),
+      sql`, `,
+    )
+    statements.push(
+      toD1(
+        db,
+        sql`
+          INSERT INTO analytics_daily (tenant_id, extension_id, date, browser, dim, dim_value, dau, wau)
+          VALUES ${values}
+        `,
+      ),
+    )
+  }
+  return statements
+}
+
+function mergeMetrics(entries: { dim: string; metric: 'dau' | 'wau'; rows: ActivityRow[] }[]): MergedDailyRow[] {
+  const merged = new Map<string, MergedDailyRow>()
+  for (const { dim, metric, rows } of entries) {
+    for (const r of rows) {
+      const key = `${r.extensionId}\0${r.browser}\0${dim}\0${r.dimValue}`
+      let row = merged.get(key)
+      if (!row) {
+        row = {
+          tenantId: r.tenantId,
+          extensionId: r.extensionId,
+          browser: r.browser,
+          dim,
+          dimValue: r.dimValue,
+          dau: 0,
+          wau: 0,
+        }
+        merged.set(key, row)
+      }
+      row[metric] += r.count
+    }
+  }
+  return [...merged.values()]
 }
 
 // Nightly analytics rollup — see docs/analytics-design.md. Everything here
@@ -83,7 +138,11 @@ function upsertMetric(db: Db, metric: 'dau' | 'wau', date: string, dim: string, 
 // Engine (high-frequency, immutable, 90-day platform cap), install state and
 // this permanent rollup live in D1 (mutable first_seen/last_seen, queried up
 // to 5 years back — far past anything WAE retains).
-export async function runAnalyticsRollup(db: Db, now: Date = new Date(), waeQuery?: WaeQuery): Promise<{ day: string }> {
+export async function runAnalyticsRollup(
+  db: Db,
+  now: Date = new Date(),
+  waeQuery?: WaeQuery,
+): Promise<{ day: string }> {
   const yesterday = isoDay(addDays(now, -1))
   const today = isoDay(now)
   const wauStart = isoDay(addDays(now, -7)) // 7-day window ending yesterday
@@ -106,9 +165,13 @@ export async function runAnalyticsRollup(db: Db, now: Date = new Date(), waeQuer
       ])
     : [[], [], ...dims.flatMap(() => [[], []])]
 
-  const dimStatements = dims.flatMap((dim, i) => [
-    ...upsertMetric(db, 'dau', yesterday, dim, dimResults[i * 2] ?? []),
-    ...upsertMetric(db, 'wau', yesterday, dim, dimResults[i * 2 + 1] ?? []),
+  const mergedRows = mergeMetrics([
+    { dim: 'total', metric: 'dau', rows: headlineDau ?? [] },
+    { dim: 'total', metric: 'wau', rows: headlineWau ?? [] },
+    ...dims.flatMap((dim, i) => [
+      { dim, metric: 'dau' as const, rows: dimResults[i * 2] ?? [] },
+      { dim, metric: 'wau' as const, rows: dimResults[i * 2 + 1] ?? [] },
+    ]),
   ])
 
   // Everything below lands in one D1 batch — a single transaction. Un-
@@ -118,13 +181,9 @@ export async function runAnalyticsRollup(db: Db, now: Date = new Date(), waeQuer
   // to zero on the most recent day until the next read.
   const statements = [
     toD1(db, db.delete(analyticsDaily).where(eq(analyticsDaily.date, yesterday))),
-    ...upsertMetric(db, 'dau', yesterday, 'total', headlineDau ?? []),
-    ...dimStatements,
-    // Rolling 7-day WAU ending yesterday — from raw pings, not the mutable
-    // last_seen pointer, so it's immune to the same-day snapshot undercount.
-    // The window always sits inside WAE's 90-day retention, and the permanent
-    // row is written while those pings are still queryable.
-    ...upsertMetric(db, 'wau', yesterday, 'total', headlineWau ?? []),
+    // Rolling 7-day WAU + daily DAU — merged onto single multi-row inserts
+    // rather than separate per-row dau/wau upserts.
+    ...insertMergedMetrics(db, yesterday, mergedRows),
     // Installs stay on D1: they read analytics_installs, whose
     // first_seen/last_seen are mutable state. WAE only stores an immutable
     // event stream and has no equivalent. first_seen is immutable, so this

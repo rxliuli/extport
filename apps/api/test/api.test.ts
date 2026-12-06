@@ -1,8 +1,11 @@
 import { decryptJson, encryptJson } from '@extport/shared'
-import { env } from 'cloudflare:test'
+import { createExecutionContext, env, waitOnExecutionContext } from 'cloudflare:test'
+import { eq } from 'drizzle-orm'
 import { describe, expect, it } from 'vitest'
-import { tenants } from '../src/db'
+import { apiKeys, tenants } from '../src/db'
+import { app } from '../src/index'
 import { tenantDek } from '../src/lib/kms'
+import { API_KEY_LAST_USED_WRITE_INTERVAL_MS } from '../src/middleware/auth'
 import { request, seedTenantWithUser } from './helpers'
 
 describe('health', () => {
@@ -41,7 +44,12 @@ describe('openapi', () => {
     const res = await request('/api/openapi.json')
     const spec = (await res.json()) as {
       servers: { url: string }[]
-      paths: Record<string, { post?: { summary?: string; parameters?: { name: string; required?: boolean; schema?: { enum?: string[] } }[] } }>
+      paths: Record<
+        string,
+        {
+          post?: { summary?: string; parameters?: { name: string; required?: boolean; schema?: { enum?: string[] } }[] }
+        }
+      >
     }
     // Generated relative to the /api-mounted router — the server URL must
     // carry the /api prefix back, or a client following the spec literally
@@ -132,6 +140,55 @@ describe('api keys', () => {
     expect(afterRevoke.status).toBe(401)
   })
 
+  it('throttles last_used_at writes so repeat requests within the interval do not hit D1', async () => {
+    const { db, sessionCookie } = await seedTenantWithUser()
+    const createRes = await request('/api/v1/keys', {
+      method: 'POST',
+      headers: { cookie: sessionCookie, 'content-type': 'application/json' },
+      body: JSON.stringify({ name: 'throttled' }),
+    })
+    const created = (await createRes.json()) as { id: string; key: string }
+
+    async function callWithKey(): Promise<Response> {
+      const ctx = createExecutionContext()
+      const res = await app.request('/api/v1/me', { headers: { authorization: `Bearer ${created.key}` } }, env, ctx)
+      await waitOnExecutionContext(ctx)
+      return res
+    }
+
+    // First use stamps last_used_at immediately (null -> timestamp).
+    const firstRes = await callWithKey()
+    expect(firstRes.status).toBe(200)
+    const [afterFirst] = await db
+      .select({ lastUsedAt: apiKeys.lastUsedAt })
+      .from(apiKeys)
+      .where(eq(apiKeys.id, created.id))
+    expect(afterFirst?.lastUsedAt).toBeTruthy()
+
+    // A back-to-back request inside the throttle window must leave last_used_at untouched.
+    const recentStamp = new Date(Date.now() - 60_000).toISOString()
+    await db.update(apiKeys).set({ lastUsedAt: recentStamp }).where(eq(apiKeys.id, created.id))
+    const secondRes = await callWithKey()
+    expect(secondRes.status).toBe(200)
+    const [afterSecond] = await db
+      .select({ lastUsedAt: apiKeys.lastUsedAt })
+      .from(apiKeys)
+      .where(eq(apiKeys.id, created.id))
+    expect(afterSecond?.lastUsedAt).toBe(recentStamp)
+
+    // Once aged past the interval, the next request refreshes last_used_at.
+    const staleStamp = new Date(Date.now() - API_KEY_LAST_USED_WRITE_INTERVAL_MS - 60_000).toISOString()
+    await db.update(apiKeys).set({ lastUsedAt: staleStamp }).where(eq(apiKeys.id, created.id))
+    const thirdRes = await callWithKey()
+    expect(thirdRes.status).toBe(200)
+    const [afterThird] = await db
+      .select({ lastUsedAt: apiKeys.lastUsedAt })
+      .from(apiKeys)
+      .where(eq(apiKeys.id, created.id))
+    expect(afterThird?.lastUsedAt).not.toBe(staleStamp)
+    expect(new Date(afterThird!.lastUsedAt!).getTime()).toBeGreaterThan(new Date(staleStamp).getTime())
+  })
+
   it('scopes revocation to the owning tenant', async () => {
     const a = await seedTenantWithUser()
     const b = await seedTenantWithUser()
@@ -153,7 +210,8 @@ describe('tenant envelope encryption', () => {
   it('provisions a DEK on signup that round-trips credential payloads', async () => {
     const { db, tenantId } = await seedTenantWithUser()
     const [tenant] = await db.select().from(tenants)
-    const row = tenant && tenant.id === tenantId ? tenant : (await db.select().from(tenants)).find((t) => t.id === tenantId)!
+    const row =
+      tenant && tenant.id === tenantId ? tenant : (await db.select().from(tenants)).find((t) => t.id === tenantId)!
 
     const dek = await tenantDek(env, row)
     const secret = { store: 'firefox', issuer: 'user:123', jwtSecret: 'amo-secret' }

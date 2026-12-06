@@ -373,6 +373,49 @@ describe('analytics rollup', () => {
     expect(second).toEqual(first)
   })
 
+  it('merges dau + wau into chunked multi-row inserts instead of per-row double upserts', async () => {
+    const { db, extension } = await setup()
+    const now = new Date()
+    const yesterday = isoDay(addDays(now, -1))
+    // 20 distinct countries (> DAILY_INSERT_CHUNK_SIZE=12) exercises chunking
+    // across multiple statements while keeping total statements far below the
+    // old 1-statement-per-metric-row count.
+    const countries = Array.from({ length: 20 }, (_, i) => `c${String(i).padStart(2, '0')}`)
+    const pings: SeedPing[] = countries.map((country, i) => ({
+      installId: `inst-${i}`,
+      date: yesterday,
+      browser: 'chrome',
+      version: '1.0.0',
+      country,
+      language: 'en',
+      os: 'macos',
+    }))
+    const waeQuery = fakeWaeQuery(pings, extension.id, extension.id)
+
+    let batchStatementCount = 0
+    const origBatch = db.$client.batch.bind(db.$client)
+    db.$client.batch = (async (stmts) => {
+      batchStatementCount = stmts.length
+      return origBatch(stmts)
+    }) as typeof db.$client.batch
+
+    try {
+      await runAnalyticsRollup(db, now, waeQuery)
+    } finally {
+      db.$client.batch = origBatch
+    }
+
+    const rows = await db.select().from(analyticsDaily).where(eq(analyticsDaily.extensionId, extension.id))
+    // 1 total + 1 version + 20 countries + 1 language + 1 os = 24 merged rows.
+    // Previously this took 24 dau + 24 wau + 3 housekeeping = 51 statements;
+    // chunked multi-row inserts of 12 rows take 2 insert + 3 housekeeping = 5.
+    expect(rows).toHaveLength(24)
+    expect(batchStatementCount).toBe(5)
+    for (const country of countries) {
+      expect(rows.find((r) => r.dim === 'country' && r.dimValue === country)).toMatchObject({ dau: 1, wau: 1 })
+    }
+  })
+
   it('serves series and overview to the owning tenant only', async () => {
     const { db, extension, sessionCookie, now, day, waeQuery } = await seedScenario()
     await runAnalyticsRollup(db, now, waeQuery)

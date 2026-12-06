@@ -1,5 +1,5 @@
 import { isValidHttpUrl, newId } from '@extport/shared'
-import { and, desc, eq, isNotNull, isNull, lt, or, sql } from 'drizzle-orm'
+import { and, desc, eq, isNotNull, isNull, lt, sql } from 'drizzle-orm'
 import { Hono } from 'hono'
 import { cors } from 'hono/cors'
 import { describeRoute, validator } from 'hono-openapi'
@@ -303,6 +303,41 @@ const entitlementsQuerySchema = v.object({
   key: v.optional(v.pipe(v.string(), v.trim(), v.toUpperCase(), v.maxLength(64))),
 })
 
+/**
+ * Point-lookup WHERE clause for matching licenses by any combination of
+ * externalUserId, email (case-insensitive), or key.
+ *
+ * Without this shape, SQLite prefers the broad `(tenant_id)` index prefix over
+ * an `OR` or `lower(buyer_email)` expression index and scans every license for
+ * the tenant. Using unary `+` on the outer `tenant_id` check forces SQLite to
+ * drive from the selective index (or UNION of selective indexes) instead.
+ */
+function licenseIdentityFilter(tenantId: string, lookup: { externalUserId?: string; email?: string; key?: string }) {
+  const branches = []
+  if (lookup.externalUserId) {
+    branches.push(
+      sql`SELECT id FROM licenses WHERE tenant_id = ${tenantId} AND external_user_id = ${lookup.externalUserId}`,
+    )
+  }
+  if (lookup.email) {
+    branches.push(sql`SELECT id FROM licenses WHERE lower(buyer_email) = lower(${lookup.email})`)
+  }
+  if (lookup.key) {
+    branches.push(sql`SELECT id FROM licenses WHERE key = ${lookup.key}`)
+  }
+  if (branches.length === 1) {
+    if (lookup.externalUserId) {
+      return and(eq(licenses.tenantId, tenantId), eq(licenses.externalUserId, lookup.externalUserId))!
+    }
+    if (lookup.key) {
+      return and(sql`+${licenses.tenantId} = ${tenantId}`, eq(licenses.key, lookup.key))!
+    }
+    return and(sql`+${licenses.tenantId} = ${tenantId}`, sql`lower(${licenses.buyerEmail}) = lower(${lookup.email!})`)!
+  }
+  const union = sql.join(branches, sql` UNION `)
+  return and(sql`+${licenses.tenantId} = ${tenantId}`, sql`${licenses.id} IN (${union})`)!
+}
+
 licensingTenantRoutes.get(
   '/entitlements',
   describeRoute({
@@ -335,16 +370,19 @@ licensingTenantRoutes.get(
       .where(and(eq(extensions.id, query.extensionId), eq(extensions.tenantId, tenant.id)))
     if (!extension) return c.json({ error: 'extension not found' }, 404)
 
-    const matchClauses = []
-    if (externalUserId) matchClauses.push(eq(licenses.externalUserId, externalUserId))
-    if (email) matchClauses.push(sql`lower(${licenses.buyerEmail}) = lower(${email})`)
-    if (key) matchClauses.push(eq(licenses.key, key))
-
     const rows = await db
       .select({ license: licenses, plan: plans })
       .from(licenses)
       .innerJoin(plans, eq(licenses.planId, plans.id))
-      .where(and(eq(licenses.tenantId, tenant.id), eq(plans.extensionId, extension.id), or(...matchClauses)!))
+      // Unary `+` on plans.extension_id prevents SQLite from driving from
+      // `plans_ext_tier_idx -> licenses_plan_created_idx` and scanning every
+      // license on the extension instead of the 0-3 matched rows.
+      .where(
+        and(
+          licenseIdentityFilter(tenant.id, { externalUserId, email, key }),
+          sql`+${plans.extensionId} = ${extension.id}`,
+        ),
+      )
 
     const best = pickBestLicense(rows)
     return c.json(formatEntitlementResponse(best, tenant.settings.billingPortalUrl ?? null))
@@ -496,16 +534,13 @@ licensingTenantRoutes.post(
 
     const externalUserId = body.externalUserId || undefined
     const email = body.email || undefined
-    const matchClauses = []
-    if (externalUserId) matchClauses.push(eq(licenses.externalUserId, externalUserId))
-    if (email) matchClauses.push(sql`lower(${licenses.buyerEmail}) = lower(${email})`)
 
     let reusableCustomerId: string | null = null
-    if (matchClauses.length > 0) {
+    if (externalUserId || email) {
       const [priorWithCustomer] = await db
         .select({ stripeCustomerId: licenses.stripeCustomerId })
         .from(licenses)
-        .where(and(eq(licenses.tenantId, tenant.id), isNotNull(licenses.stripeCustomerId), or(...matchClauses)!))
+        .where(and(licenseIdentityFilter(tenant.id, { externalUserId, email }), isNotNull(licenses.stripeCustomerId)))
         .orderBy(desc(licenses.createdAt), desc(licenses.id))
         .limit(1)
       reusableCustomerId = priorWithCustomer?.stripeCustomerId ?? null

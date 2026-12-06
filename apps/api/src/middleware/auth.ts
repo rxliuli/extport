@@ -21,6 +21,12 @@ export const withDb: MiddlewareHandler<AppEnv> = async (c, next) => {
   await next()
 }
 
+// Throttle last_used_at updates on API-key auth — extension backends call
+// server-side entitlement checks hundreds of times per day, and second-level
+// precision isn't worth a D1 write on every single request. Mirrors licensing's
+// HEARTBEAT_WRITE_INTERVAL_MS (12h).
+export const API_KEY_LAST_USED_WRITE_INTERVAL_MS = 12 * 60 * 60 * 1000
+
 async function tryApiKey(c: Context<AppEnv>): Promise<boolean> {
   const header = c.req.header('authorization')
   if (!header?.startsWith('Bearer ')) return false
@@ -41,9 +47,12 @@ async function tryApiKey(c: Context<AppEnv>): Promise<boolean> {
   c.set('tenant', row.tenant)
   c.set('user', null)
   c.set('authType', 'api_key')
-  c.executionCtx.waitUntil(
-    db.update(apiKeys).set({ lastUsedAt: new Date().toISOString() }).where(eq(apiKeys.id, row.apiKey.id)),
-  )
+  const lastUsedMs = row.apiKey.lastUsedAt ? new Date(row.apiKey.lastUsedAt).getTime() : 0
+  if (Date.now() - lastUsedMs >= API_KEY_LAST_USED_WRITE_INTERVAL_MS) {
+    c.executionCtx.waitUntil(
+      db.update(apiKeys).set({ lastUsedAt: new Date().toISOString() }).where(eq(apiKeys.id, row.apiKey.id)),
+    )
+  }
   return true
 }
 

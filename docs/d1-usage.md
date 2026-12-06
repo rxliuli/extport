@@ -15,12 +15,12 @@ change: the 30-day view stays dominated by pre-change traffic for weeks.
 
 ~3M queries, ~10M rows read, ~2M rows written, 166 MB stored.
 
-| Source | Queries / 30d | Rows written / 30d |
-|---|---|---|
-| Analytics ping (`POST /v1/analytics/ping`): extension lookup + idempotency read + install upsert, ~32k pings/day | ~2.7M | ~940k |
-| Nightly rollup DAU/WAU upserts into `analytics_daily` (4 rows written each: table + 2 indexes) | ~260k | ~675k |
-| Reconcile sweep target lock (`reconciling_since` claim + release) | ~233k | ~233k |
-| Reconcile sweep `deployment_versions` read (whole history, every tick) | ~1.7k | — (1.4M rows read) |
+| Source                                                                                                           | Queries / 30d | Rows written / 30d |
+| ---------------------------------------------------------------------------------------------------------------- | ------------- | ------------------ |
+| Analytics ping (`POST /v1/analytics/ping`): extension lookup + idempotency read + install upsert, ~32k pings/day | ~2.7M         | ~940k              |
+| Nightly rollup DAU/WAU upserts into `analytics_daily` (4 rows written each: table + 2 indexes)                   | ~260k         | ~675k              |
+| Reconcile sweep target lock (`reconciling_since` claim + release)                                                | ~233k         | ~233k              |
+| Reconcile sweep `deployment_versions` read (whole history, every tick)                                           | ~1.7k         | — (1.4M rows read) |
 
 The one-off rows-read spike around 2026-10-22 (~2.4M rows in 6 runs) was
 ad-hoc console queries with literal `browser`/`dim`/`date` filters, which no
@@ -44,6 +44,26 @@ index serves — a full scan of `analytics_daily` (~333k rows) each.
   `d1 info` `rows_read_24h` 1,048,757), `/api/v1/extensions/matrix` queries
   dropped >92%, and `tenant_id + version in (…)` dropped from ~940 to
   171–197 rows read/run.
+- Batch 1 D1 optimizations (2026-12-06, migration `0040_d1_batch1_indexes.sql`,
+  baseline archived in [#7](https://github.com/rxliuli/extport/issues/7#issuecomment-7459686381):
+  `d1 info` 24h 1,119,250 rows read, 59,859 rows written, 45,047 queries, 207 MB stored):
+  - Replaced unused `analytics_installs_ext_first_idx (extension_id, first_seen)`
+    with covering index `analytics_installs_first_seen_idx (first_seen, tenant_id, extension_id, browser)`
+    so the nightly installs rollup stops full-scanning `analytics_installs`
+    (the hidden ~724k rows/day gap between `d1 info` and 24h `d1 insights`).
+  - Merged `(dau, wau)` rows in memory during `runAnalyticsRollup` and emitted
+    chunked multi-row `INSERT`s (12 rows/statement, 96 bound params < D1's 100-param
+    cap) instead of ~10k single-row `INSERT ... ON CONFLICT` double-upserts/night.
+  - Replaced suboptimal/unused indexes on `licenses`, `subscriptions`, and
+    `magic_links` (zero net extra indexes): `(tenant_id, created_at, id)` +
+    row-value cursor pagination for `/licenses` & `/subscriptions`; expression
+    indexes on `lower(buyer_email)` / `lower(email)` for buyer portal and
+    case-insensitive throttle; and `UNION` + unary `+` identity lookups on
+    `/licensing/entitlements`, `/subscriptions/entitlements`, and checkout
+    customer reuse so SQLite drives from selective indexes instead of tenant/extension scans.
+  - Throttled `api_keys.last_used_at` writes to once per 12h (matching
+    `HEARTBEAT_WRITE_INTERVAL_MS`), cutting ~850 writes/day from server-side
+    entitlement checks.
 - The sweep reading all of `deployment_versions` every tick (the slowest
   regular query, growing with every release):
   [#2](https://github.com/rxliuli/extport/issues/2).
