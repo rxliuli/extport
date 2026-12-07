@@ -51,3 +51,10 @@ jobs:
         # Detached-HEAD checkout fails pnpm's default git checks (branch,
         # clean tree) even though the CI checkout already guarantees both.
         run: pnpm --filter @extport/cli publish --access public --no-git-checks
+
+  notify-updater:
+    needs: publish
+    uses: ./.github/workflows/notify-updater.yml
+    secrets:
+      UPDATER_DISPATCH_APP_CLIENT_ID: ${{ secrets.UPDATER_DISPATCH_APP_CLIENT_ID }}
+      UPDATER_DISPATCH_APP_PRIVATE_KEY: ${{ secrets.UPDATER_DISPATCH_APP_PRIVATE_KEY }}
