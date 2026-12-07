@@ -21,7 +21,7 @@
     "astro": "7.4.13",
     "starlight-links-validator": "^0.25.3",
     "starlight-openapi": "^0.26.1",
-    "starlight-theme-rapide": "^0.5.2",
+    "starlight-theme-rapide": "^0.7.0",
     "starlight-typedoc": "^0.23.1"
   },
   "devDependencies": {
