@@ -60,6 +60,7 @@ export default defineConfig({
             '../../packages/sdk/src/webext.ts',
             '../../packages/sdk/src/react.ts',
             '../../packages/sdk/src/analytics.ts',
+            '../../packages/sdk/src/review.ts',
             '../../packages/sdk/src/wxt-analytics.ts',
           ],
           tsconfig: '../../packages/sdk/tsconfig.json',

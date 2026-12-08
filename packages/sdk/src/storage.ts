@@ -29,6 +29,36 @@ export function getStorageLocal(options?: { requireRemove?: boolean }): StorageL
   return undefined
 }
 
+export function getStorageSync(options?: { requireRemove?: boolean }): StorageLocalApi | undefined {
+  const g = globalThis as unknown as Record<string, { storage?: { sync?: StorageLocalApi } } | undefined>
+  const sync = g['browser']?.storage?.sync ?? g['chrome']?.storage?.sync
+  if (
+    sync &&
+    typeof sync.get === 'function' &&
+    typeof sync.set === 'function' &&
+    (!options?.requireRemove || typeof sync.remove === 'function')
+  ) {
+    return sync
+  }
+  return undefined
+}
+
+export type StorageChangedListener = (changes: Record<string, unknown>, areaName: string) => void
+
+export interface StorageOnChangedApi {
+  addListener(listener: StorageChangedListener): void
+  removeListener(listener: StorageChangedListener): void
+}
+
+export function getStorageOnChanged(): StorageOnChangedApi | undefined {
+  const g = globalThis as unknown as Record<string, { storage?: { onChanged?: StorageOnChangedApi } } | undefined>
+  const onChanged = g['browser']?.storage?.onChanged ?? g['chrome']?.storage?.onChanged
+  if (onChanged && typeof onChanged.addListener === 'function' && typeof onChanged.removeListener === 'function') {
+    return onChanged
+  }
+  return undefined
+}
+
 export function browserStorageAdapter(local: StorageLocalApi): StorageAdapter {
   return {
     async get<T>(key: string): Promise<T | undefined> {

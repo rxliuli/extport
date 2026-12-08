@@ -104,12 +104,55 @@ Firefox's built-in data-collection consent (`technicalAndInteraction`) is respec
 
 Guide: [extport.dev/docs/analytics](https://extport.dev/docs/analytics/)
 
+## Review Prompt
+
+Headless, reactive, policy-safe in-usage review prompt store. Persists per-device progress in `browser.storage.local` (`extport-review-usage`) and syncs user dismissal / snooze / reviewed state in `browser.storage.sync` (`extport-review-state`, falling back to `browser.storage.local`).
+
+```ts
+// lib/review.ts
+import { createReviewPrompt } from '@extport/sdk/review'
+
+export const reviewPrompt = createReviewPrompt({
+  urls: {
+    chrome: 'https://chromewebstore.google.com/detail/<chrome-id>/reviews',
+    edge: 'https://microsoftedge.microsoft.com/addons/detail/<edge-id>',
+    firefox: 'https://addons.mozilla.org/en-US/firefox/addon/<slug>/reviews/',
+    safari: 'https://apps.apple.com/app/id<apple-id>?action=write-review',
+  },
+  // Three orthogonal thresholds (AND-combined); defaults to minInstallDays: 7, minActions: 15.
+  // Exporters: { urls, minActions: 3 }
+  // Passive/cleanup tools: { urls, minActiveDays: 5 }
+})
+```
+
+Call `reviewPrompt.recordAction()` after a successful core action, then subscribe in React with `useReviewPrompt` (backed by `useSyncExternalStore` and `browser.storage.onChanged`, so mounted pages update immediately when background or in-page tasks cross the milestone):
+
+```tsx
+import { useReviewPrompt } from '@extport/sdk/react'
+import { reviewPrompt } from '../lib/review'
+
+function ReviewBanner() {
+  const { visible, canSnooze, reviewUrl } = useReviewPrompt(reviewPrompt)
+  if (!visible || !reviewUrl) return null
+  return (
+    <div>
+      <a href={reviewUrl} target="_blank" rel="noopener noreferrer" onClick={() => void reviewPrompt.markReviewed()}>
+        Leave a Review
+      </a>
+      {canSnooze && <button onClick={() => void reviewPrompt.snooze()}>Later</button>}
+      <button onClick={() => void reviewPrompt.dismiss()}>Don't ask again</button>
+    </div>
+  )
+}
+```
+
 ## Subpath exports
 
 - `@extport/sdk` — `createActivationClient`, `ActivationClient`, `resolveExtensionId`, `idbStorage`, and core types
 - `@extport/sdk/webext` — `webextTransport`, `attachBackground`
-- `@extport/sdk/react` — `usePlan`
+- `@extport/sdk/react` — `usePlan`, `useReviewPrompt`
 - `@extport/sdk/analytics` — `attachAnalytics`, `createAnalyticsPinger`
+- `@extport/sdk/review` — `createReviewPrompt`, `detectReviewBrowser`, `toLocalDateKey`
 - `@extport/sdk/wxt-analytics` — compatibility adapter for older versions of `@wxt-dev/analytics` (prefer WXT's built-in `@wxt-dev/analytics/providers/extport`)
 
 ## License
