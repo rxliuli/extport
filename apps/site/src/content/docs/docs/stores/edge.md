@@ -67,8 +67,9 @@ extension's **Extension overview** there and read the version's own status:
 | **In review** | Genuinely queued at Microsoft. Nothing to do but wait — the stated target is 7 business days, and longer happens. |
 | **In draft** | The submission never left draft. Something on the listing is incomplete; extport cannot detect this. |
 
-extport will notice neither case on its own. It emails a stale-review reminder after 10 days (vs 3 for the other
-stores, because Edge's queue is genuinely that slow) — that reminder is the safety net, not a diagnosis.
+extport will notice neither case on its own. It emails a stale-review reminder after 10 days (vs 3 for Chrome and
+Firefox, and 7 for Safari, because Edge's queue is genuinely that slow) — that reminder is the safety net, not a
+diagnosis.
 
 ## Cancelling a submission in Partner Center
 

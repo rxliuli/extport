@@ -95,5 +95,5 @@ export const DEFAULT_STALE_REVIEW_DAYS: Record<Store, number> = {
   chrome: 3,
   firefox: 3,
   edge: 10,
-  safari: 3,
+  safari: 7,
 }

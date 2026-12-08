@@ -1,3 +1,4 @@
+import { DEFAULT_STALE_REVIEW_DAYS } from '@extport/shared'
 import { api, ApiError, type PublishTarget, type Store, type TargetLifecycle } from './api'
 import { errorSummary, storeName } from './attention'
 import { RawDetails } from './components/RawDetails'
@@ -20,8 +21,6 @@ import { ageDays, formatDate, formatElapsed } from './status'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ExternalLink, Loader2, Play } from 'lucide-react'
 import { toast } from 'sonner'
-
-const DEFAULT_STALE_REVIEW_DAYS: Record<Store, number> = { chrome: 3, firefox: 3, edge: 10, safari: 3 }
 
 const CONSOLE_LABEL: Record<Store, string> = {
   chrome: 'Developer Dashboard',

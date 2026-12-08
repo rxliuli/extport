@@ -1,3 +1,4 @@
+import { DEFAULT_STALE_REVIEW_DAYS } from '@extport/shared'
 import {
   api,
   ApiError,
@@ -82,10 +83,6 @@ function targetCells(
     )
   })
 }
-
-// Fallback until the settings request lands — mirrors @extport/shared's
-// DEFAULT_STALE_REVIEW_DAYS so the first paint already classifies sensibly.
-const DEFAULT_STALE_REVIEW_DAYS: Record<Store, number> = { chrome: 3, firefox: 3, edge: 10, safari: 3 }
 
 type Filter = 'all' | ExtensionHealth
 

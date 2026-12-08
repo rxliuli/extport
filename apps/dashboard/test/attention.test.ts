@@ -1,9 +1,10 @@
+import { DEFAULT_STALE_REVIEW_DAYS } from '@extport/shared'
 import { describe, expect, it } from 'vitest'
 import type { MatrixExtension, MatrixTarget, Store, TargetLifecycle } from '../src/api'
 import { affectedExtensions, classifyFleet, errorSummary, groupActions, isReviewOverdue } from '../src/attention'
 
 const NOW = new Date('2026-11-17T12:00:00Z').getTime()
-const STALE: Record<Store, number> = { chrome: 3, firefox: 3, edge: 10, safari: 3 }
+const STALE: Record<Store, number> = DEFAULT_STALE_REVIEW_DAYS
 
 function lifecycle(partial: Partial<TargetLifecycle>): TargetLifecycle {
   return {
@@ -314,9 +315,11 @@ describe('groupActions', () => {
 describe('isReviewOverdue', () => {
   const at = (iso: string) => ({ inReviewVersion: '1.0.0', submittedAt: iso })
   it('flips at the per-store threshold, not before', () => {
-    // NOW is 2026-11-17T12:00Z; chrome's threshold is 3 days, edge's 10.
+    // NOW is 2026-11-17T12:00Z; chrome's threshold is 3 days, safari's 7, edge's 10.
     expect(isReviewOverdue('chrome', at('2026-11-15T12:00:00Z'), STALE, NOW)).toBe(false)
     expect(isReviewOverdue('chrome', at('2026-11-14T12:00:00Z'), STALE, NOW)).toBe(true)
+    expect(isReviewOverdue('safari', at('2026-11-11T12:00:00Z'), STALE, NOW)).toBe(false)
+    expect(isReviewOverdue('safari', at('2026-11-10T12:00:00Z'), STALE, NOW)).toBe(true)
     expect(isReviewOverdue('edge', at('2026-11-14T12:00:00Z'), STALE, NOW)).toBe(false)
   })
 

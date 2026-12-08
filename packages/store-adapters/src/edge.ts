@@ -184,8 +184,8 @@ async function submit(
   // queued behind it, while extport reported in_review throughout.
   //
   // Nothing here can detect that, and nothing needs adding — there is no
-  // endpoint to ask. The 10-day stale-review reminder (vs 3 elsewhere) is
-  // the only backstop, and diagnosis means reading Partner Center's own
+  // endpoint to ask. The 10-day stale-review reminder (vs 3 for Chrome/Firefox
+  // and 7 for Safari) is the only backstop, and diagnosis means reading Partner Center's own
   // per-version status. Documented for tenants in
   // apps/site/src/content/docs/docs/stores/edge.md, since the fix is theirs to
   // make: fill in the justification when a release adds a permission.
