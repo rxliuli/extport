@@ -84,6 +84,19 @@ runs inside a Workers request. Newest first within each theme.
 
 ## Incident log
 
+### 2026-12-08 — App Store Connect 500 storm → 7 emails in 2 minutes
+
+At 15:00 UTC, Apple's App Store Connect API returned HTTP 500 `UNEXPECTED_ERROR` on every `/v1/apps/{id}/appStoreVersions` lookup across the half-hourly sweep. Seven Safari targets emitted seven separate alert emails in 2 minutes, exposing three compounding gaps:
+
+1. **No error-email aggregation**: the dashboard (`groupActions`) already collapsed same-cause store errors into one entry, but `persistError` sent one email per failing target.
+2. **Immediate alerting on transient upstream 5xx**: a single tick of ASC 500 (after only 1.5s of retries) immediately emailed even when the user had no action to take and the next tick would self-heal.
+3. **Un-narrowed macOS-only Safari targets never settled**: `SelectText` and `Gmail Notifier` had `publish_targets.platforms = null` (never backfilled like `BilingualTube`) and only `macos` rows in `deployment_versions`. `isSettled` required every platform in `resolveTargetPlatforms` (`['macos', 'ios']`) to have a row, so those two completely idle apps polled ASC every 30 minutes forever and got caught in every outage (11/17, 11/30, 12/06, 12/08).
+
+Fix:
+- Hold alert emails on transient upstream failures (`5xx`, `429`, `TIMEOUT`) until they persist past a 20-minute grace window (`publish_targets.error_since` / `error_notified_at`), while keeping D1/dashboard visibility immediate and non-transient failures (`4xx`, bad credentials) immediate.
+- Aggregate same-tick, same-cause alerts per `(tenant, store, status/code)` (and shared target-level credential errors) into one summary email.
+- Fix `isSettled` so targets that have already reconciled (or observed rows without explicit `platforms`) don't poll forever waiting for nonexistent platforms, and sync `wxt.config.ts`'s `safari.projectType` as the single source of truth via `@extport/wxt` → `extport.config.json` → `extport push` → `POST /api/v1/artifacts?platforms=...` (and respect declared `target.platforms` in `queueLatestArtifact`).
+
 ### 2026-08-21 — Redirector safari: create-409 loop, then the catch-all 409
 
 v0.17.9's submit failed pre-review on app-level metadata (new age-rating

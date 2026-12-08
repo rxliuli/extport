@@ -8,6 +8,8 @@ export interface PushOptions {
   store?: string
   /** Firefox only — AMO requires source for bundled/minified submissions. */
   sourceZip?: string
+  /** Safari only — synced from extport.config.json (authored via wxt.config.ts projectType). */
+  platforms?: string[]
   apiUrl: string
   apiKey: string
 }
@@ -35,6 +37,7 @@ export interface PushDefaults {
   file?: string
   version?: string
   sourceZip?: string
+  safariPlatforms?: string[]
 }
 
 export interface PushContext {
@@ -91,9 +94,13 @@ export function resolvePushOptions(raw: RawPushArgs, env: Record<string, string 
   // The inferred default is firefox-only by construction (wxt-project.ts),
   // but guard here too so a stray default can never leak to another store.
   const sourceZip = raw.sourceZip ?? (raw.store === 'firefox' ? defaults.sourceZip : undefined)
+  const platforms =
+    raw.store === 'safari' && defaults.safariPlatforms && defaults.safariPlatforms.length > 0
+      ? defaults.safariPlatforms
+      : undefined
 
   const { extension, apiUrl, apiKey } = resolvePushContext(raw, env, defaults)
-  return { file, extension, version, store: raw.store, sourceZip, apiUrl, apiKey }
+  return { file, extension, version, store: raw.store, sourceZip, platforms, apiUrl, apiKey }
 }
 
 export function buildPushUrl(options: PushOptions): string {
@@ -101,5 +108,6 @@ export function buildPushUrl(options: PushOptions): string {
   url.searchParams.set('extension', options.extension)
   url.searchParams.set('version', options.version)
   if (options.store) url.searchParams.set('store', options.store)
+  if (options.platforms && options.platforms.length > 0) url.searchParams.set('platforms', options.platforms.join(','))
   return url.toString()
 }

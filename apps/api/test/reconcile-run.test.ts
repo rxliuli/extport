@@ -1,7 +1,7 @@
 import { encryptJson, newId, type Store, type TenantSettings } from '@extport/shared'
 import { env } from 'cloudflare:test'
 import { eq, ne } from 'drizzle-orm'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   artifacts,
   createDb,
@@ -441,6 +441,32 @@ describe('runReconciliation — routine sweep leaves settled targets alone', () 
     await runReconciliation(env, db, {}, notifier)
     expect(calls.some((c) => c.url.endsWith(':fetchStatus'))).toBe(true)
     expect(await versionsFor(db, extensionId)).toMatchObject([{ version: '1.0.0', status: 'online' }])
+  })
+
+  it('skips an idle macOS-only Safari target even when platforms is null (SelectText / Gmail Notifier incident)', async () => {
+    const { db, extensionId } = await setupSafariScenario({
+      versions: [{ version: '0.3.12', status: 'online', platform: 'macos' }],
+    })
+    const target = await targetFor(db, extensionId)
+    await soloTarget(db, target.id)
+    await db
+      .update(publishTargets)
+      .set({ lastReconciledAt: '2026-12-08T14:30:00.000Z' })
+      .where(eq(publishTargets.id, target.id))
+
+    const { fetch, calls } = routedFetch([
+      {
+        test: (u) => u.includes('/appStoreVersions'),
+        respond: () => ({ status: 500, body: { errors: [{ status: '500', code: 'UNEXPECTED_ERROR', detail: 'boom' }] } }),
+      },
+    ])
+    globalThis.fetch = fetch
+    const { notifier, sent } = recordingNotifier()
+
+    const summary = await runReconciliation(env, db, {}, notifier)
+    expect(summary).toEqual({ processed: 1, submitted: 0, blocked: 0, errors: 0, skipped: 0 })
+    expect(calls).toHaveLength(0)
+    expect(sent).toHaveLength(0)
   })
 
   it('still submits queued work on the sweep', async () => {
@@ -1653,10 +1679,12 @@ describe('runReconciliation — safari per-platform lifecycles', () => {
         test: (u, i) => u.includes('/appStoreVersions/ver-ios/relationships/build') && i?.method === 'PATCH',
         respond: () => ({ status: 200, body: {} }),
       },
-      // macOS's own localizations lookup fails — this platform's only failure.
+      // macOS's own localizations lookup fails with a non-transient 400 — this
+      // platform's only failure (4xx alerts immediately; 5xx delay is tested
+      // in its own suite below).
       {
         test: (u) => u.includes('/appStoreVersions/ver-mac/appStoreVersionLocalizations'),
-        respond: () => ({ status: 500, body: 'boom' }),
+        respond: () => ({ status: 400, body: 'boom' }),
       },
       {
         test: (u) => u.includes('/appStoreVersions/ver-ios/appStoreVersionLocalizations'),
@@ -1706,9 +1734,9 @@ describe('runReconciliation — safari per-platform lifecycles', () => {
     expect(target.lastErrors).toEqual([
       {
         platform: 'macos',
-        status: 500,
+        status: 400,
         code: null,
-        message: expect.stringMatching(/^localizations lookup failed \(500\)/),
+        message: expect.stringMatching(/^localizations lookup failed \(400\)/),
       },
     ])
 
@@ -1892,6 +1920,279 @@ describe('queueLatestArtifact — platform-aware', () => {
     expect(await isVersionRegression(db, extensionId, 'safari', '0.0.1')).toBe(true) // newer for nothing
     expect(await isVersionRegression(db, extensionId, 'safari', '0.0.4')).toBe(false) // newer everywhere
   })
+  it('respects declared target.platforms when queueing — handles new platforms and excludes removed ones', async () => {
+    // 1. Target narrowed to ['macos'] even with historical ios row → only macos gets queued.
+    const narrowed = await setupSafariScenario({
+      platforms: ['macos'],
+      artifacts: [{ version: '0.0.2' }],
+      versions: [
+        { version: '0.0.1', status: 'online', platform: 'macos' },
+        { version: '0.0.1', status: 'online', platform: 'ios' },
+      ],
+    })
+    await queueLatestArtifact(narrowed.db, narrowed.tenantId, narrowed.extensionId, 'safari')
+    const narrowedQueued = (await versionsFor(narrowed.db, narrowed.extensionId)).filter((v) => v.status === 'queued')
+    expect(narrowedQueued).toMatchObject([{ version: '0.0.2', platform: 'macos' }])
+
+    // 2. Target expanded to ['macos', 'ios'] with only historical macos row → both macos and ios get queued.
+    const expanded = await setupSafariScenario({
+      platforms: ['macos', 'ios'],
+      artifacts: [{ version: '0.0.2' }],
+      versions: [{ version: '0.0.1', status: 'online', platform: 'macos' }],
+    })
+    await queueLatestArtifact(expanded.db, expanded.tenantId, expanded.extensionId, 'safari')
+    const expandedQueued = (await versionsFor(expanded.db, expanded.extensionId))
+      .filter((v) => v.status === 'queued')
+      .map((v) => v.platform)
+      .sort()
+    expect(expandedQueued).toEqual(['ios', 'macos'])
+  })
+})
+
+describe('runReconciliation — transient error delay and same-cause email aggregation', () => {
+  const asc500Body = {
+    errors: [
+      {
+        status: '500',
+        code: 'UNEXPECTED_ERROR',
+        title: 'An unexpected error occurred.',
+        detail: 'An unexpected error occurred on the server side.',
+      },
+    ],
+  }
+
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('delays email for transient 5xx until failure persists past the grace window, then sends once', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    const start = Date.parse('2026-12-08T15:00:00.000Z')
+    vi.setSystemTime(start)
+
+    const { db, tenantId, extensionId } = await setupSafariScenario({
+      platforms: ['macos'],
+      versions: [{ version: '0.2.19', status: 'in_review', platform: 'macos', submittedAt: '2026-12-08T07:00:00.000Z' }],
+    })
+    globalThis.fetch = routedFetch([
+      {
+        test: (u) => u.includes('/appStoreVersions'),
+        respond: () => ({ status: 500, body: asc500Body }),
+      },
+    ]).fetch
+    const { notifier, sent } = recordingNotifier()
+
+    // Tick 1 (15:00): records error in D1 for dashboard visibility, but holds email.
+    const first = await runReconciliation(env, db, { tenantId }, notifier)
+    expect(first).toMatchObject({ errors: 1 })
+    expect((await targetFor(db, extensionId)).lastErrorDetail).toContain('UNEXPECTED_ERROR')
+    expect(sent).toHaveLength(0)
+
+    // Rapid follow-up 2 minutes later (e.g. overlapping push queue job): still holds email.
+    vi.setSystemTime(start + 2 * 60 * 1000)
+    await runReconciliation(env, db, { tenantId }, notifier)
+    expect(sent).toHaveLength(0)
+
+    // Tick 2 at 15:30 (30 min later): still failing with 500 -> now sends 1 email.
+    vi.setSystemTime(start + 30 * 60 * 1000)
+    await runReconciliation(env, db, { tenantId }, notifier)
+    expect(sent).toHaveLength(1)
+    expect(sent[0]!.subject).toBe('⚠️ Ext publishing error on App Store')
+    expect(sent[0]!.text).toContain('The store had a server error')
+
+    // Tick 3 at 16:00: still failing -> already notified, no duplicate email.
+    vi.setSystemTime(start + 60 * 60 * 1000)
+    await runReconciliation(env, db, { tenantId }, notifier)
+    expect(sent).toHaveLength(1)
+  }, 20_000)
+
+  it('sends zero emails when a transient 5xx recovers on the next tick', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    const start = Date.parse('2026-12-08T15:00:00.000Z')
+    vi.setSystemTime(start)
+
+    const { db, tenantId, extensionId } = await setupSafariScenario({
+      platforms: ['macos'],
+      versions: [{ version: '0.2.19', status: 'in_review', platform: 'macos', submittedAt: '2026-12-08T07:00:00.000Z' }],
+    })
+    let failing = true
+    globalThis.fetch = routedFetch([
+      {
+        test: (u) => u.includes('/appStoreVersions'),
+        respond: () =>
+          failing
+            ? { status: 500, body: asc500Body }
+            : { status: 200, body: { data: [ascVersion('0.2.19', 'IN_REVIEW')] } },
+      },
+    ]).fetch
+    const { notifier, sent } = recordingNotifier()
+
+    await runReconciliation(env, db, { tenantId }, notifier)
+    expect((await targetFor(db, extensionId)).lastErrorDetail).not.toBeNull()
+    expect(sent).toHaveLength(0)
+
+    failing = false
+    vi.setSystemTime(start + 30 * 60 * 1000)
+    await runReconciliation(env, db, { tenantId }, notifier)
+    expect((await targetFor(db, extensionId)).lastErrorDetail).toBeNull()
+    expect(sent).toHaveLength(0)
+  }, 20_000)
+
+  it('aggregates multiple targets hitting the same store outage into a single summary email', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    const start = Date.parse('2026-12-08T15:00:00.000Z')
+    vi.setSystemTime(start)
+
+    // One tenant, one Safari credential, three active extensions (Redirector, BilingualTube, Clean Twitter).
+    const { db, tenantId, extensionId: ext1Id } = await setupSafariScenario({
+      platforms: ['macos', 'ios'],
+      versions: [
+        { version: '0.17.16', status: 'in_review', platform: 'macos', submittedAt: '2026-12-08T10:00:00.000Z' },
+        { version: '0.17.16', status: 'in_review', platform: 'ios', submittedAt: '2026-12-08T10:00:00.000Z' },
+      ],
+    })
+    await db.update(extensions).set({ name: 'Redirector' }).where(eq(extensions.id, ext1Id))
+    const credId = (await targetFor(db, ext1Id)).credentialId
+
+    const ext2Id = newId('extension')
+    await db.insert(extensions).values({ id: ext2Id, tenantId, name: 'BilingualTube' })
+    await db.insert(publishTargets).values({
+      id: newId('publishTarget'),
+      tenantId,
+      extensionId: ext2Id,
+      store: 'safari',
+      storeItemId: '6757694666',
+      platforms: ['macos'],
+      credentialId: credId,
+    })
+    await db.insert(deploymentVersions).values({
+      id: newId('deploymentVersion'),
+      tenantId,
+      extensionId: ext2Id,
+      store: 'safari',
+      platform: 'macos',
+      version: '0.2.19',
+      status: 'in_review',
+      submittedAt: '2026-12-08T07:00:00.000Z',
+    })
+
+    const ext3Id = newId('extension')
+    await db.insert(extensions).values({ id: ext3Id, tenantId, name: 'Clean Twitter' })
+    await db.insert(publishTargets).values({
+      id: newId('publishTarget'),
+      tenantId,
+      extensionId: ext3Id,
+      store: 'safari',
+      storeItemId: '6752027292',
+      platforms: ['macos', 'ios'],
+      credentialId: credId,
+    })
+    await db.insert(deploymentVersions).values({
+      id: newId('deploymentVersion'),
+      tenantId,
+      extensionId: ext3Id,
+      store: 'safari',
+      platform: 'macos',
+      version: '0.19.14',
+      status: 'in_review',
+      submittedAt: '2026-12-08T10:00:00.000Z',
+    })
+
+    globalThis.fetch = routedFetch([
+      {
+        test: (u) => u.includes('/appStoreVersions'),
+        respond: () => ({ status: 500, body: asc500Body }),
+      },
+    ]).fetch
+    const { notifier, sent } = recordingNotifier()
+
+    // Tick 1: transient 500 -> 0 emails.
+    const tick1 = await runReconciliation(env, db, { tenantId }, notifier)
+    expect(tick1).toMatchObject({ errors: 3 })
+    expect(sent).toHaveLength(0)
+
+    // Tick 2 (30 min later): still 500 -> 1 single aggregated email for all 3 apps!
+    vi.setSystemTime(start + 30 * 60 * 1000)
+    const tick2 = await runReconciliation(env, db, { tenantId }, notifier)
+    expect(tick2).toMatchObject({ errors: 3 })
+    expect(sent).toHaveLength(1)
+    expect(sent[0]!.subject).toBe('⚠️ 3 extensions hit a publishing error on App Store')
+    expect(sent[0]!.text).toContain('The store had a server error: An unexpected error occurred on the server side.')
+    expect(sent[0]!.text).toContain('Redirector')
+    expect(sent[0]!.text).toContain('BilingualTube')
+    expect(sent[0]!.text).toContain('Clean Twitter')
+  }, 30_000)
+
+  it('aggregates a shared invalid credential across multiple targets into 1 immediate email', async () => {
+    const { db, tenantId, extensionId: ext1Id } = await setupChromeScenario({
+      artifacts: [{ version: '1.0.0' }],
+      versions: [{ version: '1.0.0', status: 'queued' }],
+      credentialStatus: 'invalid',
+    })
+    await db.update(extensions).set({ name: 'Alpha' }).where(eq(extensions.id, ext1Id))
+    const credId = (await targetFor(db, ext1Id)).credentialId
+
+    const ext2Id = newId('extension')
+    await db.insert(extensions).values({ id: ext2Id, tenantId, name: 'Beta' })
+    await db.insert(publishTargets).values({
+      id: newId('publishTarget'),
+      tenantId,
+      extensionId: ext2Id,
+      store: 'chrome',
+      storeItemId: 'item-2',
+      credentialId: credId,
+    })
+
+    const { notifier, sent } = recordingNotifier()
+    const summary = await runReconciliation(env, db, { tenantId }, notifier)
+    expect(summary).toMatchObject({ errors: 2 })
+    expect(sent).toHaveLength(1)
+    expect(sent[0]!.subject).toBe('⚠️ 2 extensions hit a publishing error on Chrome Web Store')
+    expect(sent[0]!.text).toContain('Alpha')
+    expect(sent[0]!.text).toContain('Beta')
+  })
+
+  it('alerts immediately if a transient 5xx escalates to a non-transient 401 within the grace window, and never re-emails pre-migration erroring rows', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    const start = Date.parse('2026-12-08T15:00:00.000Z')
+    vi.setSystemTime(start)
+
+    const { db, tenantId, extensionId } = await setupSafariScenario({
+      platforms: ['macos'],
+      versions: [{ version: '0.2.19', status: 'in_review', platform: 'macos', submittedAt: '2026-12-08T07:00:00.000Z' }],
+    })
+    let status = 500
+    globalThis.fetch = routedFetch([
+      {
+        test: (u) => u.includes('/appStoreVersions'),
+        respond: () =>
+          status === 500
+            ? { status: 500, body: asc500Body }
+            : { status: 401, body: { errors: [{ status: '401', code: 'NOT_AUTHORIZED', detail: 'bad key' }] } },
+      },
+    ]).fetch
+    const { notifier, sent } = recordingNotifier()
+
+    // Tick 1: transient 500 -> held.
+    await runReconciliation(env, db, { tenantId }, notifier)
+    expect(sent).toHaveLength(0)
+
+    // 5 minutes later: escalates to 401 -> immediate alert.
+    status = 401
+    vi.setSystemTime(start + 5 * 60 * 1000)
+    await runReconciliation(env, db, { tenantId }, notifier)
+    expect(sent).toHaveLength(1)
+    expect(sent[0]!.text).toContain('The store refused the credential')
+
+    // Simulate a pre-migration row that was already erroring (lastErrorDetail set, errorSince & errorNotifiedAt null).
+    await db
+      .update(publishTargets)
+      .set({ lastErrorDetail: 'legacy error', errorSince: null, errorNotifiedAt: null })
+      .where(eq(publishTargets.extensionId, extensionId))
+    vi.setSystemTime(start + 60 * 60 * 1000)
+    await runReconciliation(env, db, { tenantId }, notifier)
+    expect(sent).toHaveLength(1)
+  }, 20_000)
 })
 
 describe('runReconciliation — concurrent-invocation locking', () => {

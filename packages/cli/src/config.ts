@@ -24,6 +24,7 @@ export interface ProjectConfig {
     teamId?: string
     issuerId?: string
     keyId?: string
+    platforms?: ('macos' | 'ios')[]
   }
 }
 

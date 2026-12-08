@@ -3,7 +3,7 @@ import { eq } from 'drizzle-orm'
 import { env } from 'cloudflare:test'
 import { strToU8, zipSync } from 'fflate'
 import { describe, expect, it, vi } from 'vitest'
-import { extensions, publishTargets } from '../src/db'
+import { deploymentVersions, extensions, publishTargets } from '../src/db'
 import { createApiKey, createExtension, fakeZip, request, seedTenantWithUser } from './helpers'
 
 function upload(
@@ -378,5 +378,63 @@ describe('artifact upload', () => {
     })
     const { artifacts } = (await res.json()) as { artifacts: Array<{ version: string }> }
     expect(artifacts.map((a) => a.version).sort()).toEqual(['1.0.0', '1.1.0'])
+  })
+
+  it('syncs safari publish_targets.platforms on push and queues declared platforms', async () => {
+    const { db, tenantId, sessionCookie } = await seedTenantWithUser()
+    const extension = await createExtension(sessionCookie)
+    const key = await createApiKey(sessionCookie)
+    const targetId = newId('publishTarget')
+    await db.insert(publishTargets).values({
+      id: targetId,
+      tenantId,
+      extensionId: extension.id,
+      store: 'safari',
+      storeItemId: '6755066218',
+      platforms: null,
+      credentialId: newId('storeCredential'),
+    })
+
+    // First push narrows platforms to ['macos'] and queues macos even with no prior baseline rows.
+    const first = await request(
+      `/api/v1/artifacts?extension=${extension.id}&version=0.1.0&store=safari&platforms=macos`,
+      { method: 'POST', headers: { authorization: `Bearer ${key}` } },
+    )
+    expect(first.status).toBe(201)
+    const [afterFirst] = await db.select().from(publishTargets).where(eq(publishTargets.id, targetId))
+    expect(afterFirst!.platforms).toEqual(['macos'])
+    const queuedFirst = await db
+      .select()
+      .from(deploymentVersions)
+      .where(eq(deploymentVersions.extensionId, extension.id))
+    expect(queuedFirst).toMatchObject([{ store: 'safari', platform: 'macos', version: '0.1.0', status: 'queued' }])
+
+    // Re-pushing the same version (deduplicated 200) still syncs updated platforms.
+    const dup = await request(
+      `/api/v1/artifacts?extension=${extension.id}&version=0.1.0&store=safari&platforms=macos,ios`,
+      { method: 'POST', headers: { authorization: `Bearer ${key}` } },
+    )
+    expect(dup.status).toBe(200)
+    const [afterDup] = await db.select().from(publishTargets).where(eq(publishTargets.id, targetId))
+    expect(afterDup!.platforms).toEqual(['macos', 'ios'])
+  })
+
+  it('rejects invalid platforms query param or platforms on non-safari stores', async () => {
+    const { sessionCookie } = await seedTenantWithUser()
+    const extension = await createExtension(sessionCookie)
+    const key = await createApiKey(sessionCookie)
+
+    const badPlatform = await request(
+      `/api/v1/artifacts?extension=${extension.id}&version=1.0.0&store=safari&platforms=android`,
+      { method: 'POST', headers: { authorization: `Bearer ${key}` } },
+    )
+    expect(badPlatform.status).toBe(400)
+
+    const nonSafari = await upload(
+      { key },
+      `extension=${extension.id}&version=1.0.0&store=chrome&platforms=macos`,
+      fakeZip(1, '1.0.0'),
+    )
+    expect(nonSafari.status).toBe(400)
   })
 })

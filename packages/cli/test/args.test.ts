@@ -72,6 +72,17 @@ describe('resolvePushOptions', () => {
     })
     expect(options).toMatchObject({ file: 'explicit.zip', version: '2.0.0' })
   })
+  it('passes safariPlatforms from defaults only when pushing to safari', () => {
+    const safari = resolvePushOptions({ extension: 'e', version: '1.0.0', store: 'safari' }, env, {
+      safariPlatforms: ['macos'],
+    })
+    expect(safari.platforms).toEqual(['macos'])
+
+    const chrome = resolvePushOptions({ file: 'd.zip', extension: 'e', version: '1.0.0', store: 'chrome' }, env, {
+      safariPlatforms: ['macos'],
+    })
+    expect(chrome.platforms).toBeUndefined()
+  })
 })
 
 describe('resolvePushContext', () => {
@@ -118,5 +129,17 @@ describe('buildPushUrl', () => {
       apiKey: 'k',
     })
     expect(url).toBe('https://api.example.com/api/v1/artifacts?extension=my-ext&version=1.2.3&store=firefox')
+  })
+
+  it('includes platforms query param for safari when provided', () => {
+    const url = buildPushUrl({
+      extension: 'my-ext',
+      version: '1.2.3',
+      store: 'safari',
+      platforms: ['macos'],
+      apiUrl: 'https://api.example.com',
+      apiKey: 'k',
+    })
+    expect(url).toBe('https://api.example.com/api/v1/artifacts?extension=my-ext&version=1.2.3&store=safari&platforms=macos')
   })
 })

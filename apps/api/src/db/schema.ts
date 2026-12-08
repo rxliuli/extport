@@ -206,6 +206,14 @@ export const publishTargets = sqliteTable(
     lastReconciledAt: text('last_reconciled_at'),
     lastErrorDetail: text('last_error_detail'),
     lastErrorAt: text('last_error_at'),
+    // When the current erroring episode began (pinned across consecutive
+    // failing ticks, cleared on recovery) and when an alert email was sent for
+    // it. Together they let transient upstream errors (5xx/429/TIMEOUT) wait
+    // past a grace window before emailing while guaranteeing at-most-once
+    // alerting per episode. Pre-migration rows with lastErrorDetail != null
+    // and errorSince == null are treated as already notified.
+    errorSince: text('error_since'),
+    errorNotifiedAt: text('error_notified_at'),
     // The same failure as lastErrorDetail, one entry per failing lifecycle,
     // as data (store HTTP status + error code) — for the dashboard only.
     // lastErrorDetail stays the erroring flag every reconcile decision keys

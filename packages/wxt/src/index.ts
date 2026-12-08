@@ -4,7 +4,7 @@ import path from 'node:path'
 import { assertValidSafariAppName, parseManifestMessageKey, resolveLocalizedAppName } from '@extport/safari-xcode'
 import { addViteConfig, addWxtPlugin, defineWxtModule } from 'wxt/modules'
 import { convertToXcodeProject, syncToXcodeProject, type SafariProjectType } from './safari-xcode'
-import { generateProjectConfig, loadProjectConfig, saveProjectConfig } from './project-config'
+import { generateProjectConfig, loadProjectConfig, saveProjectConfig, type SafariPlatform } from './project-config'
 
 export interface ExtportSafariOptions {
   /** App category, e.g. 'public.app-category.productivity'. */
@@ -187,6 +187,12 @@ export async function resolveProjectName(options: {
   return rawPackage || undefined
 }
 
+function projectTypeToPlatforms(projectType: SafariProjectType): SafariPlatform[] {
+  if (projectType === 'macos') return ['macos']
+  if (projectType === 'ios') return ['ios']
+  return ['macos', 'ios']
+}
+
 export default defineWxtModule<ExtportWxtOptions>({
   name: 'extport',
   configKey: 'extport',
@@ -214,6 +220,13 @@ export default defineWxtModule<ExtportWxtOptions>({
     })
     const customProjectPath = safari?.projectPath
     const projectType = safari?.projectType ?? 'both'
+    // Hand-maintained native Xcode projects (`projectPath`) only declare
+    // platforms when `projectType` is explicitly authored — don't assume 'both'
+    // for a macOS-only native project.
+    const safariPlatforms =
+      safari && (!customProjectPath || safari.projectType !== undefined)
+        ? projectTypeToPlatforms(projectType)
+        : undefined
     if (wxt.config.browser === 'safari' && safari && !customProjectPath && projectName) {
       assertValidSafariAppName(projectName, {
         projectType,
@@ -241,6 +254,7 @@ export default defineWxtModule<ExtportWxtOptions>({
               teamId: safari.developmentTeam,
               issuerId: safari.issuerId,
               keyId: safari.keyId,
+              ...(safariPlatforms ? { platforms: safariPlatforms } : {}),
             }
           : undefined,
       })
@@ -378,6 +392,7 @@ export default defineWxtModule<ExtportWxtOptions>({
             teamId: safari.developmentTeam,
             issuerId: safari.issuerId,
             keyId: safari.keyId,
+            ...(safariPlatforms ? { platforms: safariPlatforms } : {}),
           },
         })
         if (changed) {

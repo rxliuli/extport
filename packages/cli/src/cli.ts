@@ -173,6 +173,7 @@ async function runPush(raw: RawPushArgs): Promise<void> {
     extension: projectConfig.extension,
     apiKey: globalConfig.apiKey,
     apiUrl: globalConfig.apiUrl,
+    safariPlatforms: projectConfig.safari?.platforms,
   }
   if (process.stdin.isTTY) {
     const matchedStoredKey = resolveStoredApiKey(globalConfig, targetApiUrl)

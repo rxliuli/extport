@@ -59,8 +59,9 @@ describe('openapi', () => {
     const push = spec.paths['/v1/artifacts']?.post
     expect(push?.summary).toBe('Push an artifact')
     const params = push?.parameters ?? []
-    expect(params.map((p) => p.name).sort()).toEqual(['extension', 'store', 'version'])
+    expect(params.map((p) => p.name).sort()).toEqual(['extension', 'platforms', 'store', 'version'])
     expect(params.find((p) => p.name === 'extension')?.required).toBe(true)
+    expect(params.find((p) => p.name === 'platforms')?.required).toBeFalsy()
     expect(params.find((p) => p.name === 'store')?.required).toBeFalsy()
     expect(params.find((p) => p.name === 'store')?.schema?.enum).toEqual(['chrome', 'firefox', 'edge', 'safari'])
   })

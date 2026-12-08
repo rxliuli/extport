@@ -1,7 +1,7 @@
 import { compareVersions, maxVersion, newId, type Store } from '@extport/shared'
 import { getAdapter } from '@extport/store-adapters'
 import { and, eq, isNull, or } from 'drizzle-orm'
-import { artifacts, deploymentVersions, type Db, type DeploymentVersion } from '../db'
+import { artifacts, deploymentVersions, publishTargets, type Db, type DeploymentVersion } from '../db'
 
 /** One scoped reconcile handed to the queue consumer in index.ts. */
 export interface ReconcileJob {
@@ -28,16 +28,24 @@ export async function enqueueReconcile(env: Env, job: ReconcileJob): Promise<voi
 
 /**
  * The lifecycles a push can queue into for this store: [null] for
- * single-lifecycle stores, and for multi-platform stores (Safari) every
- * platform we have EVER observed a row for. Platforms are observed facts,
- * not configuration — target-add baseline discovery and the reconcile loop
- * create the first rows for platforms the store actually ships, and pushes
- * only queue where a lifecycle is known to exist (an app that never shipped
- * iOS never accumulates phantom queued iOS rows).
+ * single-lifecycle stores, and for multi-platform stores (Safari) either the
+ * target's explicitly synced platforms (authored via wxt.config.ts projectType)
+ * or — when unset — every platform we have EVER observed a row for.
  */
-function knownPlatforms(store: Store, rows: DeploymentVersion[]): (string | null)[] {
+function knownPlatforms(store: Store, rows: DeploymentVersion[], declaredPlatforms?: string[] | null): (string | null)[] {
   if (!getAdapter(store).platforms) return [null]
+  if (declaredPlatforms && declaredPlatforms.length > 0) return declaredPlatforms
   return [...new Set(rows.map((v) => v.platform).filter((p): p is NonNullable<typeof p> => p !== null))]
+}
+
+async function targetPlatforms(db: Db, extensionId: string, store: Store): Promise<string[] | null> {
+  if (!getAdapter(store).platforms) return null
+  const [target] = await db
+    .select({ platforms: publishTargets.platforms })
+    .from(publishTargets)
+    .where(and(eq(publishTargets.extensionId, extensionId), eq(publishTargets.store, store)))
+    .limit(1)
+  return target?.platforms ?? null
 }
 
 function activeMax(rows: DeploymentVersion[], platform: string | null): string | null {
@@ -57,11 +65,14 @@ function activeMax(rows: DeploymentVersion[], platform: string | null): string |
  * skipped for the others by queueLatestArtifact).
  */
 export async function isVersionRegression(db: Db, extensionId: string, store: Store, version: string): Promise<boolean> {
-  const rows = await db
-    .select()
-    .from(deploymentVersions)
-    .where(and(eq(deploymentVersions.extensionId, extensionId), eq(deploymentVersions.store, store)))
-  const platforms = knownPlatforms(store, rows)
+  const [rows, declared] = await Promise.all([
+    db
+      .select()
+      .from(deploymentVersions)
+      .where(and(eq(deploymentVersions.extensionId, extensionId), eq(deploymentVersions.store, store))),
+    targetPlatforms(db, extensionId, store),
+  ])
+  const platforms = knownPlatforms(store, rows, declared)
   if (platforms.length === 0) return false // no lifecycle observed yet — nothing to regress against
   return platforms.every((platform) => {
     const active = activeMax(rows, platform)
@@ -93,12 +104,15 @@ export async function queueLatestArtifact(db: Db, tenantId: string, extensionId:
     candidates.find((a) => a.store === store && a.version === candidateVersion) ??
     candidates.find((a) => a.store === null && a.version === candidateVersion)!
 
-  const rows = await db
-    .select()
-    .from(deploymentVersions)
-    .where(and(eq(deploymentVersions.extensionId, extensionId), eq(deploymentVersions.store, store)))
+  const [rows, declared] = await Promise.all([
+    db
+      .select()
+      .from(deploymentVersions)
+      .where(and(eq(deploymentVersions.extensionId, extensionId), eq(deploymentVersions.store, store))),
+    targetPlatforms(db, extensionId, store),
+  ])
 
-  for (const platform of knownPlatforms(store, rows)) {
+  for (const platform of knownPlatforms(store, rows, declared)) {
     const active = activeMax(rows, platform)
     if (active !== null && compareVersions(candidateVersion, active) <= 0) continue
 

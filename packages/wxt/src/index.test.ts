@@ -249,10 +249,11 @@ describe('extport WXT module safari.projectPath mode', () => {
       },
     })
 
-    // extport.config.json records the custom projectPath
+    // extport.config.json records the custom projectPath, and omits platforms when projectType wasn't explicitly set
     const cfg = JSON.parse(await readFile(path.join(root, 'extport.config.json'), 'utf-8'))
     expect(cfg.safari.projectPath).toBe('apple/PolyBLE')
     expect(cfg.safari.teamId).toBe('N2X78TUUFG')
+    expect(cfg.safari.platforms).toBeUndefined()
 
     // Trigger build:done hook and verify resources synced + xcproj updated + Swift untouched
     expect(hooks['build:done']).toHaveLength(1)
@@ -339,5 +340,56 @@ describe('extport WXT module safari.projectPath mode', () => {
     expect(buildHooks['build:done']).toHaveLength(1)
     await buildHooks['build:done']![0]!(buildWxt)
     expect(await readFile(path.join(resDir, 'background.js'), 'utf-8')).toBe('/* custom-outdir */')
+  })
+})
+
+describe('extport WXT module safari.platforms sync to extport.config.json', () => {
+  async function runSetup(safari: Record<string, unknown>, browser = 'chrome') {
+    const root = await mkdtemp(path.join(tmpdir(), 'extport-wxt-platforms-'))
+    tempDirs.push(root)
+    await writeFile(path.join(root, 'package.json'), JSON.stringify({ name: 'demo', version: '1.0.0' }))
+    await extportModule.setup!(
+      {
+        config: {
+          root,
+          browser,
+          manifestVersion: 3,
+          publicDir: path.join(root, 'public'),
+          manifest: { name: 'Demo', permissions: ['storage'] },
+        },
+        logger: { info: () => {}, warn: () => {}, success: () => {}, error: () => {} },
+        hook: () => {},
+        hooks: { hook: () => {} },
+      } as never,
+      {
+        extension: 'ext_demo',
+        safari: {
+          appCategory: 'public.app-category.utilities',
+          bundleIdentifier: 'com.example.demo',
+          ...safari,
+        },
+      } as never,
+    )
+    return JSON.parse(await readFile(path.join(root, 'extport.config.json'), 'utf-8'))
+  }
+
+  it('writes safari.platforms = ["macos"] when projectType is "macos"', async () => {
+    const cfg = await runSetup({ projectType: 'macos' })
+    expect(cfg.safari.platforms).toEqual(['macos'])
+  })
+
+  it('writes safari.platforms = ["ios"] when projectType is "ios"', async () => {
+    const cfg = await runSetup({ projectType: 'ios' })
+    expect(cfg.safari.platforms).toEqual(['ios'])
+  })
+
+  it('writes safari.platforms = ["macos", "ios"] by default when projectPath is not set', async () => {
+    const cfg = await runSetup({})
+    expect(cfg.safari.platforms).toEqual(['macos', 'ios'])
+  })
+
+  it('writes safari.platforms when projectPath is set AND projectType is explicitly declared', async () => {
+    const cfg = await runSetup({ projectPath: 'apple/Demo', projectType: 'macos' })
+    expect(cfg.safari.platforms).toEqual(['macos'])
   })
 })

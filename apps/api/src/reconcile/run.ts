@@ -38,6 +38,13 @@ const GROUP_CONCURRENCY = 5
 // Slightly under 24h so a little cron-tick drift can't create a skipped day.
 const STALE_REVIEW_DEDUPE_MS = 20 * 60 * 60 * 1000
 
+// Grace window before emailing on transient upstream errors (5xx, 429,
+// TIMEOUT). Slightly under the 30-minute cron interval so a brief store-side
+// blip that clears on the next tick sends zero emails, and rapid back-to-back
+// scoped queue jobs (e.g. `extport push` fanning out across stores in seconds)
+// don't trip it prematurely; sustained outages alert on the 2nd cron tick.
+const TRANSIENT_ERROR_ALERT_DELAY_MS = 20 * 60 * 1000
+
 // Generous enough to never pre-empt a real in-flight reconcile, short enough
 // that a lock left behind by a Worker that died mid-reconcile (timeout,
 // eviction) doesn't strand the target forever. Was 2 minutes — too short:
@@ -151,6 +158,90 @@ const STORE_LABELS: Record<Store, string> = {
   firefox: 'Firefox Add-ons',
   edge: 'Edge Add-ons',
   safari: 'App Store',
+}
+
+const PLATFORM_LABELS: Record<string, string> = {
+  macos: 'macOS',
+  ios: 'iOS',
+}
+
+interface PendingErrorAlert {
+  row: JoinedRow
+  errors: TargetError[]
+  credentials: unknown
+  version?: string
+}
+
+function isTransientTargetError(error: TargetError): boolean {
+  return (error.status !== null && (error.status >= 500 || error.status === 429)) || error.code === 'TIMEOUT'
+}
+
+function isTransientFailure(errors: TargetError[]): boolean {
+  return errors.length > 0 && errors.every(isTransientTargetError)
+}
+
+function alertGroupKey(alert: PendingErrorAlert): string {
+  const { row, errors } = alert
+  const tenantStore = `${row.tenant.id}:${row.target.store}`
+  const storeCauses = errors
+    .filter((e) => e.status !== null || e.code !== null)
+    .map((e) => `${e.status ?? ''}:${e.code ?? ''}`)
+  if (storeCauses.length === errors.length && storeCauses.length > 0 && new Set(storeCauses).size === 1) {
+    return `${tenantStore}:store:${storeCauses[0]}`
+  }
+  if (errors.length === 1 && errors[0]!.platform === null && errors[0]!.status === null && errors[0]!.code === null) {
+    return `${tenantStore}:msg:${errors[0]!.message}`
+  }
+  return `${tenantStore}:unique:${row.target.id}`
+}
+
+async function flushErrorAlerts(env: Env, notifier: Notifier, alerts: PendingErrorAlert[]): Promise<void> {
+  if (alerts.length === 0) return
+  const groups = new Map<string, PendingErrorAlert[]>()
+  for (const alert of alerts) {
+    const key = alertGroupKey(alert)
+    const group = groups.get(key)
+    if (group) group.push(alert)
+    else groups.set(key, [alert])
+  }
+
+  for (const group of groups.values()) {
+    if (group.length === 1) {
+      const { row, errors, credentials, version } = group[0]!
+      const emailMessage = errors
+        .map((e) => {
+          const summary = summarizeStoreError(e.message)
+          return e.platform ? `${e.platform}: ${summary}` : summary
+        })
+        .join('\n')
+      await notify(notifier, row, 'error', { message: emailMessage, version }, credentials)
+      continue
+    }
+
+    const first = group[0]!
+    const store = STORE_LABELS[first.row.target.store]
+    const summary = summarizeStoreError(first.errors[0]!.message)
+    const lines = group.map(({ row, errors, credentials, version }) => {
+      const ext = version ? `${row.extension.name} v${version}` : row.extension.name
+      const platforms = [...new Set(errors.map((e) => e.platform).filter((p): p is string => p !== null))]
+      const platformNote =
+        platforms.length > 0 ? ` (${platforms.map((p) => PLATFORM_LABELS[p] ?? p).join(', ')})` : ''
+      const link = storeConsoleUrl(row.target.store, row.target.storeItemId, {
+        platform: platforms[0],
+        publisherId: chromePublisherId(row.target.store, credentials),
+      })
+      return `- ${ext}${platformNote} — ${link}`
+    })
+    const footer = env.DASHBOARD_URL ? `\n\nDashboard: ${env.DASHBOARD_URL}` : ''
+    await notifier.send({
+      to: first.row.tenant.email,
+      subject: `⚠️ ${group.length} extensions hit a publishing error on ${store}`,
+      text:
+        `${group.length} extensions hit the same error while reconciling ${store}:\n\n` +
+        `${summary}\n\n` +
+        `Affected extensions:\n${lines.join('\n')}${footer}`,
+    })
+  }
 }
 
 type NotifyKind = 'rejected' | 'error'
@@ -272,45 +363,64 @@ async function maybeAutoPause(
 
 async function persistError(
   db: Db,
-  notifier: Notifier,
+  pendingAlerts: PendingErrorAlert[],
   row: JoinedRow,
   errors: TargetError[],
   credentials: unknown = undefined,
   version?: string,
 ): Promise<void> {
   const detail = truncate(new TargetFailure(errors).message)
-  // The event and the email mark the healthy → erroring TRANSITION, not every
-  // failing tick — a credential left broken for a week must not produce 48
-  // identical emails a day (cron runs every 30 minutes). Same philosophy as
-  // blocked/stale_review. Deliberately keyed on "was already erroring", not on
-  // message equality: store API error bodies embed per-request ids (Apple puts
-  // a UUID in every error response), so equality would see a "new" error every
-  // tick and spam anyway. The freshest message is still always visible — the
-  // target row below is updated on every failing tick.
+  const now = Date.now()
+  const nowIso = new Date(now).toISOString()
+  // The event marks the healthy → erroring TRANSITION, not every failing tick
+  // — a credential left broken for a week must not produce 48 identical emails
+  // a day (cron runs every 30 minutes). Deliberately keyed on "was already
+  // erroring", not on message equality: store API error bodies embed
+  // per-request ids (Apple puts a UUID in every error response), so equality
+  // would see a "new" error every tick and spam anyway. The freshest message
+  // is still always visible — the target row below is updated on every failing
+  // tick.
+  //
+  // Transient upstream errors (5xx, 429, TIMEOUT) still update the target row
+  // immediately (for dashboard visibility and so the next sweep keeps polling)
+  // but hold their alert email until the failure persists past
+  // TRANSIENT_ERROR_ALERT_DELAY_MS — filtering brief store blips and rapid
+  // overlapping queue jobs. Non-transient failures (4xx, bad credentials,
+  // missing artifacts) alert immediately. Pre-migration rows with
+  // lastErrorDetail != null and errorSince == null are treated as already
+  // notified so deploying never re-sends.
   const isTransition = row.target.lastErrorDetail === null
+  const alreadyNotified =
+    row.target.errorNotifiedAt !== null || (row.target.lastErrorDetail !== null && row.target.errorSince === null)
+  const errorSince = row.target.errorSince ?? (isTransition ? nowIso : null)
+  const transient = isTransientFailure(errors)
+  const graceElapsed = errorSince !== null && now - Date.parse(errorSince) >= TRANSIENT_ERROR_ALERT_DELAY_MS
+  const shouldNotify = !alreadyNotified && (!transient || graceElapsed)
+  const errorNotifiedAt = shouldNotify ? nowIso : row.target.errorNotifiedAt
+
   await db
     .update(publishTargets)
-    .set({ lastErrorDetail: detail, lastErrors: errors, lastErrorAt: new Date().toISOString() })
+    .set({ lastErrorDetail: detail, lastErrors: errors, lastErrorAt: nowIso, errorSince, errorNotifiedAt })
     .where(eq(publishTargets.id, row.target.id))
   row.target.lastErrorDetail = detail
   row.target.lastErrors = errors
-  if (!isTransition) return
+  row.target.lastErrorAt = nowIso
+  row.target.errorSince = errorSince
+  row.target.errorNotifiedAt = errorNotifiedAt
 
-  await db.insert(publishEvents).values({
-    id: newId('publishEvent'),
-    tenantId: row.extension.tenantId,
-    extensionId: row.extension.id,
-    store: row.target.store,
-    type: 'error',
-    payload: { message: detail, version },
-  })
-  const emailMessage = errors
-    .map((e) => {
-      const summary = summarizeStoreError(e.message)
-      return e.platform ? `${e.platform}: ${summary}` : summary
+  if (isTransition) {
+    await db.insert(publishEvents).values({
+      id: newId('publishEvent'),
+      tenantId: row.extension.tenantId,
+      extensionId: row.extension.id,
+      store: row.target.store,
+      type: 'error',
+      payload: { message: detail, version },
     })
-    .join('\n')
-  await notify(notifier, row, 'error', { message: emailMessage, version }, credentials)
+  }
+  if (!shouldNotify) return
+
+  pendingAlerts.push({ row, errors, credentials, version })
 }
 
 function staleReviewThresholdDays(tenant: Tenant, store: Store): number {
@@ -706,7 +816,7 @@ async function reconcileOne(
   if (failures.length === 0 && target.lastErrorDetail) {
     await db
       .update(publishTargets)
-      .set({ lastErrorDetail: null, lastErrors: null, lastErrorAt: null })
+      .set({ lastErrorDetail: null, lastErrors: null, lastErrorAt: null, errorSince: null, errorNotifiedAt: null })
       .where(eq(publishTargets.id, target.id))
     await db.insert(publishEvents).values({
       id: newId('publishEvent'),
@@ -718,6 +828,9 @@ async function reconcileOne(
     })
     target.lastErrorDetail = null
     target.lastErrors = null
+    target.lastErrorAt = null
+    target.errorSince = null
+    target.errorNotifiedAt = null
   }
   await db
     .update(publishTargets)
@@ -752,10 +865,18 @@ async function reconcileOne(
  */
 function isSettled(row: JoinedRow, versionRows: DeploymentVersion[]): boolean {
   if (row.target.lastErrorDetail !== null) return false
-  const platforms = resolveTargetPlatforms(row.target, getAdapter(row.target.store))
   const active = versionRows.some((v) => v.status === 'queued' || v.status === 'in_review')
-  const baselined = platforms.every((p) => versionRows.some((v) => (v.platform ?? null) === (p ?? null)))
-  return !active && baselined
+  if (active) return false
+  // Once a target has completed at least one reconcile, any platform that
+  // still has no rows simply doesn't exist on the store yet — don't keep
+  // polling forever waiting for an iOS listing on a macOS-only app whose
+  // publish_targets.platforms was left null (SelectText / Gmail Notifier,
+  // 2026-12-08).
+  if (row.target.lastReconciledAt !== null) return true
+  if (row.target.platforms) {
+    return row.target.platforms.every((p) => versionRows.some((v) => (v.platform ?? null) === p))
+  }
+  return versionRows.length > 0
 }
 
 /**
@@ -875,6 +996,7 @@ export async function runReconciliation(
   }
 
   const groups = groupByCredential(rows)
+  const pendingAlerts: PendingErrorAlert[] = []
 
   await runWithConcurrency(groups, GROUP_CONCURRENCY, async (group) => {
     const { tenant, credential } = group[0]!
@@ -884,7 +1006,7 @@ export async function runReconciliation(
         const outcome = await withTargetLock(db, row, () =>
           persistError(
             db,
-            notifier,
+            pendingAlerts,
             row,
             targetError(`store credential "${credential.label}" failed verification — reverify it in Settings`),
           ),
@@ -906,7 +1028,7 @@ export async function runReconciliation(
     } catch (err) {
       for (const row of group) {
         const outcome = await withTargetLock(db, row, () =>
-          persistError(db, notifier, row, targetError(`credential decryption failed: ${(err as Error).message}`)),
+          persistError(db, pendingAlerts, row, targetError(`credential decryption failed: ${(err as Error).message}`)),
         )
         if (outcome === 'skipped') {
           summary.skipped++
@@ -930,7 +1052,7 @@ export async function runReconciliation(
         } catch (err) {
           const queuedVersion = vRows.find((v) => v.status === 'queued')?.version
           const errors = err instanceof TargetFailure ? err.errors : [toTargetError(err, null)]
-          await persistError(db, notifier, row, errors, credentials, queuedVersion)
+          await persistError(db, pendingAlerts, row, errors, credentials, queuedVersion)
           return 'error' as const
         }
       })
@@ -944,6 +1066,8 @@ export async function runReconciliation(
       else if (outcome === 'error') summary.errors++
     }
   })
+
+  await flushErrorAlerts(env, notifier, pendingAlerts)
 
   return summary
 }

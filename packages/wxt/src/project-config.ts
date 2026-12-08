@@ -6,6 +6,8 @@ import { join } from 'node:path'
  * duplicated rather than imported so this package stays independent of the CLI's
  * own dependency footprint (citty, @clack/prompts) for WXT projects that pull it in.
  */
+export type SafariPlatform = 'macos' | 'ios'
+
 export interface ProjectConfig {
   extension?: string
   safari?: {
@@ -13,6 +15,7 @@ export interface ProjectConfig {
     teamId?: string
     issuerId?: string
     keyId?: string
+    platforms?: SafariPlatform[]
   }
 }
 
@@ -46,7 +49,16 @@ function definedEntries<T extends Record<string, unknown>>(obj: T | undefined): 
  */
 export function generateProjectConfig(
   existing: ProjectConfig,
-  authored: { extension?: string; safari?: { projectPath?: string; teamId?: string; issuerId?: string; keyId?: string } },
+  authored: {
+    extension?: string
+    safari?: {
+      projectPath?: string
+      teamId?: string
+      issuerId?: string
+      keyId?: string
+      platforms?: SafariPlatform[]
+    }
+  },
 ): { config: ProjectConfig; changed: boolean } {
   const safari = { ...existing.safari, ...definedEntries(authored.safari) }
   const config: ProjectConfig = {

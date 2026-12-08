@@ -72,6 +72,9 @@ const pushQuerySchema = v.object({
   extension: v.pipe(v.string(EXTENSION_MSG), v.minLength(1, EXTENSION_MSG)),
   version: v.pipe(v.string(VERSION_MSG), v.check(isValidExtensionVersion, VERSION_MSG)),
   store: v.optional(v.picklist(STORES, STORE_MSG)),
+  // Safari only: comma-separated list synced from extport.config.json
+  // (authored via wxt.config.ts safari.projectType), e.g. "macos" or "macos,ios".
+  platforms: v.optional(v.string()),
 })
 
 function r2Key(tenantId: string, extensionId: string, version: string, store: Store | null, suffix = ''): string {
@@ -110,8 +113,23 @@ route.post(
   async (c) => {
     const db = c.get('db')
     const tenant = c.get('tenant')
-    const { extension: extensionRef, version, store: storeParam } = c.req.valid('query')
+    const { extension: extensionRef, version, store: storeParam, platforms: platformsParam } = c.req.valid('query')
     const store = (storeParam ?? null) as Store | null
+
+    let parsedPlatforms: string[] | undefined
+    if (platformsParam !== undefined) {
+      const adapter = store ? getAdapter(store) : null
+      if (!adapter?.platforms) {
+        return c.json({ error: `${store ?? 'universal push'} does not support per-platform configuration` }, 400)
+      }
+      const parts = [...new Set(platformsParam.split(',').map((p) => p.trim()).filter(Boolean))]
+      if (parts.length === 0) return c.json({ error: 'platforms cannot be empty' }, 400)
+      const invalid = parts.filter((p) => !adapter.platforms!.includes(p))
+      if (invalid.length > 0) {
+        return c.json({ error: `invalid platform(s) for ${store}: ${invalid.join(', ')}` }, 400)
+      }
+      parsedPlatforms = parts
+    }
 
     const extension = await resolveExtension(c, extensionRef)
     if (!extension) return c.json({ error: `extension "${extensionRef}" not found` }, 404)
@@ -122,13 +140,19 @@ route.post(
     // nothing will ever drain is exactly the kind of surprise this project
     // otherwise refuses to let through quietly. A warning, not a rejection.
     let warning: string | undefined
+    let platformsChanged = false
     if (store) {
       const [target] = await db
-        .select({ id: publishTargets.id })
+        .select({ id: publishTargets.id, platforms: publishTargets.platforms })
         .from(publishTargets)
         .where(and(eq(publishTargets.extensionId, extension.id), eq(publishTargets.store, store)))
         .limit(1)
-      if (!target) warning = `no publish target configured for store "${store}" yet — queued; it'll be picked up once one is added`
+      if (!target) {
+        warning = `no publish target configured for store "${store}" yet — queued; it'll be picked up once one is added`
+      } else if (parsedPlatforms && JSON.stringify(target.platforms) !== JSON.stringify(parsedPlatforms)) {
+        await db.update(publishTargets).set({ platforms: parsedPlatforms }).where(eq(publishTargets.id, target.id))
+        platformsChanged = true
+      }
     }
 
     const declaredLength = Number(c.req.header('content-length') ?? '0')
@@ -187,7 +211,13 @@ route.post(
         ),
       )
     if (existing) {
-      if (existing.sha256 === sha256) return c.json({ artifact: existing, deduplicated: true, warning })
+      if (existing.sha256 === sha256) {
+        if (platformsChanged && store) {
+          await queueLatestArtifact(db, tenant.id, extension.id, store)
+          await enqueueReconcile(c.env, { tenantId: tenant.id, extensionId: extension.id })
+        }
+        return c.json({ artifact: existing, deduplicated: true, warning })
+      }
       return c.json(
         { error: `version ${version} already exists with different content — bump the version`, existingSha256: existing.sha256 },
         409,
