@@ -102,8 +102,11 @@ test.describe('Analytics dashboard E2E', () => {
       [tenantId, extensionId, through, 'chrome', 'version', '0.0.88', 20, 25, 0],
       [tenantId, extensionId, through, 'edge', 'version', '0.0.88', 5, 5, 0],
       [tenantId, extensionId, through, 'chrome', 'country', 'us', 80, 150, 0],
+      [tenantId, extensionId, through, 'chrome', 'country', 'gb', 40, 100, 0],
       [tenantId, extensionId, through, 'chrome', 'language', 'en-us', 90, 160, 0],
+      [tenantId, extensionId, through, 'chrome', 'language', 'en-gb', 50, 90, 0],
       [tenantId, extensionId, through, 'chrome', 'os', 'macos', 70, 140, 0],
+      [tenantId, extensionId, through, 'chrome', 'os', 'windows', 60, 110, 0],
       // Row past `through` (simulates the 00:15–00:30 UTC race): 0.0.89 appears
       // and 0.0.88 jumps, plus a second extension reports for the first time.
       // NONE of this may leak into overview, series, or fleet views.
@@ -140,6 +143,44 @@ test.describe('Analytics dashboard E2E', () => {
     const statGrid = page.locator('div.grid').first()
     await expect(statGrid).toContainText('250') // Weekly active users on `through`
     await expect(statGrid).toContainText('25') // All-time installs through `through` (not 85)
+
+    // 1.5. Breakdown cards render labels, counts, percentages, and share-proportional bars
+    // whose tracks stay strictly aligned across country / language / OS regardless of label length.
+    const countrySection = page.locator('section', {
+      has: page.getByRole('heading', { name: 'Weekly users by country' }),
+    })
+    const languageSection = page.locator('section', {
+      has: page.getByRole('heading', { name: 'Weekly users by language' }),
+    })
+    const osSection = page.locator('section', { has: page.getByRole('heading', { name: 'Weekly users by OS' }) })
+    await expect(countrySection).toContainText('United States')
+    await expect(countrySection).toContainText('60%')
+    await expect(languageSection).toContainText('English (United Kingdom)')
+    await expect(osSection).toContainText('macOS')
+
+    const desktopBoxes = await Promise.all([
+      countrySection.locator('[data-slot="breakdown-track"]').first().boundingBox(),
+      languageSection.locator('[data-slot="breakdown-track"]').first().boundingBox(),
+      osSection.locator('[data-slot="breakdown-track"]').first().boundingBox(),
+    ])
+    for (const box of desktopBoxes) expect(box).toBeTruthy()
+    expect(Math.abs(desktopBoxes[0]!.width - desktopBoxes[1]!.width)).toBeLessThanOrEqual(2)
+    expect(Math.abs(desktopBoxes[0]!.width - desktopBoxes[2]!.width)).toBeLessThanOrEqual(2)
+
+    // Narrow mobile viewport: stacked breakdown tracks share identical left and right edges.
+    const originalViewport = page.viewportSize()
+    await page.setViewportSize({ width: 390, height: 844 })
+    const mobileBoxes = await Promise.all([
+      countrySection.locator('[data-slot="breakdown-track"]').first().boundingBox(),
+      languageSection.locator('[data-slot="breakdown-track"]').first().boundingBox(),
+      osSection.locator('[data-slot="breakdown-track"]').first().boundingBox(),
+    ])
+    for (const box of mobileBoxes) expect(box).toBeTruthy()
+    expect(Math.abs(mobileBoxes[0]!.x - mobileBoxes[1]!.x)).toBeLessThanOrEqual(1)
+    expect(Math.abs(mobileBoxes[0]!.x - mobileBoxes[2]!.x)).toBeLessThanOrEqual(1)
+    expect(Math.abs(mobileBoxes[0]!.width - mobileBoxes[1]!.width)).toBeLessThanOrEqual(1)
+    expect(Math.abs(mobileBoxes[0]!.width - mobileBoxes[2]!.width)).toBeLessThanOrEqual(1)
+    if (originalViewport) await page.setViewportSize(originalViewport)
 
     // 2. Version saturation chart renders areas, legend, and stops at `through`
     const versionSection = page.locator('section', { has: page.getByRole('heading', { name: 'Version saturation' }) })

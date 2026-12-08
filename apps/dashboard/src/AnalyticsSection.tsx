@@ -11,7 +11,7 @@ import {
 import { Skeleton } from '@/components/ui/skeleton'
 import { analyticsOverviewQuery, analyticsSeriesQuery } from '@/queries'
 import { useQuery } from '@tanstack/react-query'
-import { Area, AreaChart, Bar, BarChart, CartesianGrid, LabelList, Line, LineChart, XAxis, YAxis } from 'recharts'
+import { Area, AreaChart, Bar, BarChart, CartesianGrid, Line, LineChart, XAxis, YAxis } from 'recharts'
 
 // The cross-store usage view — daily pings from @extport/sdk/analytics,
 // rolled up server-side. Installs are same-day exact (first_seen is
@@ -209,30 +209,6 @@ export function versionSeries(
 }
 
 export const shortDate = (value: string) => value.slice(5)
-
-// Recharts needs the YAxis width as a number before layout — it cannot size
-// the axis to its tick content, which is why the breakdown cards used to
-// pin the label column to 104px and ellipsize at 15 characters ("English
-// (Unite…"). Measure the strings that will actually render instead, with
-// the font the ticks use (text-xs on the app's default sans stack), and
-// size the axis to the widest. The char cap keeps a pathological label
-// from eating the whole chart; anything under it now displays in full.
-const TICK_FONT = '12px -apple-system, system-ui, "Segoe UI", Roboto, sans-serif'
-const truncateTick = (value: string) => (value.length > 24 ? `${value.slice(0, 23)}…` : value)
-let tickCanvas: CanvasRenderingContext2D | null = null
-function yAxisWidth(labels: string[]): number {
-  tickCanvas ??= document.createElement('canvas').getContext('2d')
-  if (!tickCanvas) return 104
-  tickCanvas.font = TICK_FONT
-  const widest = labels.reduce((max, label) => Math.max(max, tickCanvas!.measureText(label).width), 0)
-  // Two corrections, both required to keep the longest label on one line:
-  // canvas measurement runs a few percent narrow of the real SVG text at
-  // this size (hence the multiplier), and recharts spends ~25px of the
-  // axis width on tick offset/margin before the text gets any of it
-  // (hence the constant). Overshooting costs nothing — labels are
-  // right-aligned, so slack disappears into the left edge.
-  return Math.ceil(widest * 1.05) + 30
-}
 
 // Human labels via Intl.DisplayNames — the codes themselves stay raw in
 // the rollup ('us', 'en-us'); presentation is the only place names live.
@@ -477,46 +453,50 @@ function BreakdownCard({
   shares: DimensionShare[]
   format: (value: string) => string
 }) {
-  const data = shares.map((s) => ({
+  const rows = shares.map((s) => ({
+    key: s.value ?? '__other__',
     name: s.value === null ? 'Other' : format(s.value),
     wau: s.wau,
-    share: `${Math.round(s.share * 100)}%`,
+    sharePct: Math.min(100, Math.max(0, s.share * 100)),
+    shareLabel: `${Math.round(s.share * 100)}%`,
   }))
-  const axisWidth = yAxisWidth(data.map((d) => truncateTick(d.name)))
   return (
-    <Section title={title} description="Rolling 7 days, latest rolled-up day">
+    <Section
+      title={title}
+      description="Rolling 7 days, latest rolled-up day"
+      className="flex flex-col [&>[data-slot=card]]:flex-1"
+    >
       <div className={sectionBodyClass}>
-        {data.length === 0 ? (
+        {rows.length === 0 ? (
           <p className="text-sm text-muted-foreground">No data yet.</p>
         ) : (
-          <ChartContainer
-            config={{ wau: { label: 'Weekly users', color: 'var(--chart-1)' } } satisfies ChartConfig}
-            className="h-52 w-full"
-          >
-            <BarChart data={data} layout="vertical" margin={{ left: 0, right: 32 }}>
-              <XAxis type="number" hide />
-              {/* tick width disables recharts' own line-wrapping: its hidden
-                  measurement span doesn't see the container's text-xs (12px
-                  arrives via CSS class, not props), so it measured labels at
-                  the 16px default and wrapped ones that actually fit. The
-                  axis column is already sized to the text by yAxisWidth
-                  above — wrapping has no job here, so give the tick a width
-                  its 16px math can never exceed with the 24-char cap. */}
-              <YAxis
-                dataKey="name"
-                type="category"
-                tickLine={false}
-                axisLine={false}
-                tick={{ width: 300 }}
-                width={axisWidth}
-                tickFormatter={truncateTick}
-              />
-              <ChartTooltip content={<ChartTooltipContent />} cursor={false} />
-              <Bar dataKey="wau" fill="var(--color-wau)" radius={4} maxBarSize={20} isAnimationActive={false}>
-                <LabelList dataKey="share" position="right" className="fill-foreground text-xs" />
-              </Bar>
-            </BarChart>
-          </ChartContainer>
+          <ol role="list" className="space-y-3">
+            {rows.map((row) => (
+              <li key={row.key} className="space-y-1.5">
+                <div className="flex items-baseline justify-between gap-3 text-sm">
+                  <span className="min-w-0 truncate text-foreground">{row.name}</span>
+                  <span className="flex shrink-0 items-baseline gap-2 tabular-nums">
+                    <span className="text-xs text-muted-foreground">{row.wau.toLocaleString()}</span>
+                    <span className="min-w-[4ch] text-right font-medium text-foreground">{row.shareLabel}</span>
+                  </span>
+                </div>
+                <div
+                  aria-hidden="true"
+                  data-slot="breakdown-track"
+                  className="h-2 w-full overflow-hidden rounded-full bg-muted forced-colors:border forced-colors:border-[CanvasText]"
+                >
+                  <div
+                    data-slot="breakdown-bar"
+                    className="h-full rounded-full bg-chart-1 forced-colors:bg-[Highlight]"
+                    style={{
+                      width: `${row.sharePct}%`,
+                      minWidth: row.wau > 0 ? '2px' : undefined,
+                    }}
+                  />
+                </div>
+              </li>
+            ))}
+          </ol>
         )}
       </div>
     </Section>
