@@ -1,6 +1,6 @@
-import { eq, lt, sql, type SQL } from 'drizzle-orm'
+import { and, eq, inArray, lt, sql, type SQL } from 'drizzle-orm'
 import { SQLiteAsyncDialect } from 'drizzle-orm/sqlite-core'
-import { analyticsDaily, analyticsPings, type Db } from '../db'
+import { analyticsDaily, analyticsPings, extensions, type Db } from '../db'
 import { addDays, isoDay } from '../lib/dates'
 import { COL, DIM_COLUMN, dayRange, distinctInstalls, WAE_DATASET, type Dim, type WaeQuery } from './wae'
 
@@ -68,6 +68,51 @@ interface MergedDailyRow {
 // D1 caps bound parameters at 100 per statement; each row binds 8 columns
 // (tenant_id, extension_id, date, browser, dim, dim_value, dau, wau).
 const DAILY_INSERT_CHUNK_SIZE = 12
+// Reserve 1 parameter for `date = ?` when chunking orphan extension deletes.
+const DELETE_EXTENSION_CHUNK_SIZE = 90
+
+/**
+ * Delete `yesterday`'s rollup rows using the primary-key prefix
+ * `(extension_id, date, ...)` rather than `WHERE date = ?`.
+ *
+ * `analytics_daily` has no index leading with `date` (adding one would add
+ * ~6k index writes/night), so a bare `WHERE date = ?` full-scans the entire
+ * table every night (~573k rows on 2026-12-08, growing ~6k/day) just to delete
+ * zero rows on a normal 00:15 UTC run. Scoping by `extension_id IN (SELECT id
+ * FROM extensions)` turns that into a covering PK-prefix seek (~30 rows read
+ * on a fresh night), with a chunked fallback for any `extension_id` present in
+ * WAE that was deleted from `extensions` before a manual recompute.
+ */
+function deleteDayStatements(db: Db, date: string, existingExtensionIds: Set<string>, mergedRows: MergedDailyRow[]) {
+  const statements = [
+    toD1(
+      db,
+      db
+        .delete(analyticsDaily)
+        .where(
+          and(
+            inArray(analyticsDaily.extensionId, db.select({ id: extensions.id }).from(extensions)),
+            eq(analyticsDaily.date, date),
+          ),
+        ),
+    ),
+  ]
+
+  const orphanExtensionIds = [...new Set(mergedRows.map((r) => r.extensionId))].filter(
+    (id) => !existingExtensionIds.has(id),
+  )
+  for (let i = 0; i < orphanExtensionIds.length; i += DELETE_EXTENSION_CHUNK_SIZE) {
+    const chunk = orphanExtensionIds.slice(i, i + DELETE_EXTENSION_CHUNK_SIZE)
+    statements.push(
+      toD1(
+        db,
+        db.delete(analyticsDaily).where(and(inArray(analyticsDaily.extensionId, chunk), eq(analyticsDaily.date, date))),
+      ),
+    )
+  }
+
+  return statements
+}
 
 /**
  * Merge all (dau, wau) rows for the day in memory and emit multi-row INSERTs.
@@ -153,17 +198,23 @@ export async function runAnalyticsRollup(
   const dayWhere = dayRange(yesterday, today)
   const weekWhere = dayRange(wauStart, today)
 
-  // Read everything from WAE first. Doing this before the batch keeps the D1
-  // write itself atomic — a failed query aborts the whole rollup rather than
-  // leaving analytics_daily half-rewritten.
+  // Read everything from WAE (and the small live extension id set) first.
+  // Doing this before the batch keeps the D1 write itself atomic — a failed
+  // query aborts the whole rollup rather than leaving analytics_daily
+  // half-rewritten.
   const dims = ['version', 'country', 'language', 'os'] as const
-  const [headlineDau, headlineWau, ...dimResults] = waeQuery
-    ? await Promise.all([
-        readActivity(waeQuery, dayWhere, null),
-        readActivity(waeQuery, weekWhere, null),
-        ...dims.flatMap((dim) => [readActivity(waeQuery, dayWhere, dim), readActivity(waeQuery, weekWhere, dim)]),
-      ])
-    : [[], [], ...dims.flatMap(() => [[], []])]
+  const [existingExtensions, waeResults] = await Promise.all([
+    db.select({ id: extensions.id }).from(extensions),
+    waeQuery
+      ? Promise.all([
+          readActivity(waeQuery, dayWhere, null),
+          readActivity(waeQuery, weekWhere, null),
+          ...dims.flatMap((dim) => [readActivity(waeQuery, dayWhere, dim), readActivity(waeQuery, weekWhere, dim)]),
+        ])
+      : Promise.resolve([[], [], ...dims.flatMap(() => [[], []])]),
+  ])
+  const [headlineDau, headlineWau, ...dimResults] = waeResults
+  const existingExtensionIds = new Set(existingExtensions.map((r) => r.id))
 
   const mergedRows = mergeMetrics([
     { dim: 'total', metric: 'dau', rows: headlineDau ?? [] },
@@ -180,7 +231,7 @@ export async function runAnalyticsRollup(
   // and see "yesterday" partially or entirely missing, rendering as a crash
   // to zero on the most recent day until the next read.
   const statements = [
-    toD1(db, db.delete(analyticsDaily).where(eq(analyticsDaily.date, yesterday))),
+    ...deleteDayStatements(db, yesterday, existingExtensionIds, mergedRows),
     // Rolling 7-day WAU + daily DAU — merged onto single multi-row inserts
     // rather than separate per-row dau/wau upserts.
     ...insertMergedMetrics(db, yesterday, mergedRows),

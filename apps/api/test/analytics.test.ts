@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { runAnalyticsRollup } from '../src/analytics/rollup'
 import { latestRolledUpDay, secondsUntilNextRollup, seriesStartDay, topShares } from '../src/routes/analytics'
 import type { WaeQuery } from '../src/analytics/wae'
-import { analyticsDaily, analyticsInstalls, analyticsPings, deploymentVersions } from '../src/db'
+import { analyticsDaily, analyticsInstalls, analyticsPings, deploymentVersions, extensions } from '../src/db'
 import { addDays, isoDay } from '../src/lib/dates'
 import { createExtension, request, seedTenantWithUser } from './helpers'
 
@@ -373,6 +373,36 @@ describe('analytics rollup', () => {
     await runAnalyticsRollup(db, now, waeQuery)
     const second = await db.select().from(analyticsDaily).where(eq(analyticsDaily.extensionId, extension.id))
     expect(second).toEqual(first)
+  })
+
+  it('uses the primary-key prefix index for daily delete and stays idempotent for deleted extensions', async () => {
+    const { db, extension, now, day, waeQuery } = await seedScenario()
+
+    // Confirm the PK-prefix DELETE avoids full-scanning analytics_daily.
+    const plan = await db.$client
+      .prepare(
+        `EXPLAIN QUERY PLAN delete from "analytics_daily" where ("analytics_daily"."extension_id" in (select "id" from "extensions") and "analytics_daily"."date" = ?)`,
+      )
+      .bind(day(-1))
+      .all<{ detail: string }>()
+    const details = plan.results.map((r) => r.detail)
+    expect(details.some((d) => /SCAN analytics_daily/.test(d))).toBe(false)
+    expect(
+      details.some((d) =>
+        /SEARCH analytics_daily USING .*sqlite_autoindex_analytics_daily_1 \(extension_id=\? AND date=\?\)/.test(d),
+      ),
+    ).toBe(true)
+
+    // Re-running after an extension was deleted from `extensions` (while WAE
+    // still returns yesterday's activity for it) must still delete and re-insert
+    // cleanly without a UNIQUE constraint error.
+    await runAnalyticsRollup(db, now, waeQuery)
+    const beforeDelete = await db.select().from(analyticsDaily).where(eq(analyticsDaily.extensionId, extension.id))
+    await db.delete(extensions).where(eq(extensions.id, extension.id))
+
+    await runAnalyticsRollup(db, now, waeQuery)
+    const afterRerun = await db.select().from(analyticsDaily).where(eq(analyticsDaily.extensionId, extension.id))
+    expect(afterRerun).toEqual(beforeDelete)
   })
 
   it('merges dau + wau into chunked multi-row inserts instead of per-row double upserts', async () => {
