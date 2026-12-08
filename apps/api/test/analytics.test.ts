@@ -1,9 +1,9 @@
 import { newId } from '@extport/shared'
 import { env } from 'cloudflare:test'
 import { and, eq } from 'drizzle-orm'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { runAnalyticsRollup } from '../src/analytics/rollup'
-import { latestRolledUpDay, secondsUntilNextRollup, topShares } from '../src/routes/analytics'
+import { latestRolledUpDay, secondsUntilNextRollup, seriesStartDay, topShares } from '../src/routes/analytics'
 import type { WaeQuery } from '../src/analytics/wae'
 import { analyticsDaily, analyticsInstalls, analyticsPings, deploymentVersions } from '../src/db'
 import { addDays, isoDay } from '../src/lib/dates'
@@ -227,7 +227,9 @@ describe('analytics rollup', () => {
 
   async function seedScenario() {
     const { db, extension, sessionCookie } = await setup()
-    const now = new Date()
+    // Anchor so day(-1) is always latestRolledUpDay(), keeping this suite
+    // deterministic even when run inside the 00:00–00:30 UTC pre-rollup window.
+    const now = addDays(new Date(`${latestRolledUpDay()}T12:00:00Z`), 1)
     const day = (offset: number) => isoDay(addDays(now, offset))
     const base = { tenantId: 'ignored', extensionId: extension.id }
 
@@ -497,7 +499,7 @@ describe('analytics rollup', () => {
   it('restricts the version chart and overview to versions extport actually published — a plain whitelist, not a range check', async () => {
     const { db, tenantId, sessionCookie } = await seedTenantWithUser()
     const extension = await createExtension(sessionCookie)
-    const date = isoDay(addDays(new Date(), -1))
+    const date = latestRolledUpDay()
 
     // The whitelist: only these two versions ever went `online` through
     // extport. 1.0.0.5 (between them) and 0.9.0 (below the earliest) are
@@ -622,7 +624,7 @@ describe('analytics rollup', () => {
   it('shows every pinged version when nothing has published through extport yet — no ground truth to filter against', async () => {
     const { db, tenantId, sessionCookie } = await seedTenantWithUser()
     const extension = await createExtension(sessionCookie)
-    const date = isoDay(addDays(new Date(), -1))
+    const date = latestRolledUpDay()
 
     // No deployment_versions rows at all for this extension — never
     // published through extport, so there's nothing to whitelist against.
@@ -681,7 +683,7 @@ describe('fleet-wide analytics', () => {
     const { db, tenantId, sessionCookie } = await seedTenantWithUser()
     const extA = await createExtension(sessionCookie, 'Extension A')
     const extB = await createExtension(sessionCookie, 'Extension B')
-    const now = new Date()
+    const now = addDays(new Date(`${latestRolledUpDay()}T12:00:00Z`), 1)
     const day = (offset: number) => isoDay(addDays(now, offset))
 
     // Both extensions rolled up through the same latest day here — the
@@ -781,7 +783,7 @@ describe('fleet-wide analytics', () => {
     const { db, tenantId, sessionCookie } = await seedTenantWithUser()
     const stale = await createExtension(sessionCookie, 'Stale Extension')
     const fresh = await createExtension(sessionCookie, 'Fresh Extension')
-    const now = new Date()
+    const now = addDays(new Date(`${latestRolledUpDay()}T12:00:00Z`), 1)
     const day = (offset: number) => isoDay(addDays(now, offset))
 
     await db.insert(analyticsDaily).values([
@@ -855,6 +857,231 @@ describe('analytics caching', () => {
     expect(latestRolledUpDay(new Date('2026-08-14T00:30:00Z'))).toBe('2026-08-13')
     expect(latestRolledUpDay(new Date('2026-08-14T11:00:00Z'))).toBe('2026-08-13')
     expect(latestRolledUpDay(new Date('2026-08-14T23:59:59Z'))).toBe('2026-08-13')
+  })
+
+  it('anchors the series start day to through so 30-day windows stay 30 days wide pre-rollup', () => {
+    expect(seriesStartDay('2026-12-06', 30)).toBe('2026-11-07')
+    expect(seriesStartDay('2026-12-07', 30)).toBe('2026-11-08')
+    expect(seriesStartDay('2026-12-07', 1)).toBe('2026-12-07')
+  })
+
+  it('keeps overview, series, and fleet endpoints aligned to the watermark across the 00:15–00:30 UTC window', async () => {
+    // Reproduces the 2026-12-08 00:29 UTC bug: the 00:15 UTC rollup had
+    // already written yesterday's rows (0.0.88 jumping to 55% adoption), so
+    // /overview jumped ahead while /series returned through = day(-2) —
+    // hiding the new day from Version saturation and leaving the leftmost day
+    // of the 30-day window (through - 29) missing.
+    vi.useFakeTimers()
+    try {
+      vi.setSystemTime(new Date('2026-08-14T00:20:00Z'))
+      const { db, tenantId, sessionCookie } = await seedTenantWithUser()
+      const extension = await createExtension(sessionCookie, 'Watermark Ext')
+      const brandNew = await createExtension(sessionCookie, 'Day-One Ext')
+
+      await db.insert(deploymentVersions).values([
+        {
+          id: newId('deploymentVersion'),
+          tenantId,
+          extensionId: extension.id,
+          store: 'chrome',
+          version: '0.0.87',
+          status: 'online',
+        },
+        {
+          id: newId('deploymentVersion'),
+          tenantId,
+          extensionId: extension.id,
+          store: 'chrome',
+          version: '0.0.88',
+          status: 'online',
+        },
+      ])
+
+      // 2026-07-14 is the 30th day ending at through=2026-08-12 (inclusive).
+      // 2026-08-12 is the watermark during 00:00–00:29 UTC on 2026-08-14.
+      // 2026-08-13 is already written by the 00:15 UTC rollup, ahead of `through`.
+      await db.insert(analyticsDaily).values([
+        {
+          tenantId,
+          extensionId: extension.id,
+          date: '2026-07-14',
+          browser: 'chrome',
+          dim: 'total',
+          dimValue: '',
+          dau: 50,
+          wau: 100,
+          installs: 5,
+        },
+        {
+          tenantId,
+          extensionId: extension.id,
+          date: '2026-07-14',
+          browser: 'chrome',
+          dim: 'version',
+          dimValue: '0.0.87',
+          dau: 50,
+          wau: 100,
+          installs: 0,
+        },
+        {
+          tenantId,
+          extensionId: extension.id,
+          date: '2026-08-12',
+          browser: 'chrome',
+          dim: 'total',
+          dimValue: '',
+          dau: 100,
+          wau: 200,
+          installs: 10,
+        },
+        {
+          tenantId,
+          extensionId: extension.id,
+          date: '2026-08-12',
+          browser: 'chrome',
+          dim: 'version',
+          dimValue: '0.0.87',
+          dau: 100,
+          wau: 200,
+          installs: 0,
+        },
+        {
+          tenantId,
+          extensionId: extension.id,
+          date: '2026-08-13',
+          browser: 'chrome',
+          dim: 'total',
+          dimValue: '',
+          dau: 120,
+          wau: 220,
+          installs: 20,
+        },
+        {
+          tenantId,
+          extensionId: extension.id,
+          date: '2026-08-13',
+          browser: 'chrome',
+          dim: 'version',
+          dimValue: '0.0.87',
+          dau: 30,
+          wau: 180,
+          installs: 0,
+        },
+        {
+          tenantId,
+          extensionId: extension.id,
+          date: '2026-08-13',
+          browser: 'chrome',
+          dim: 'version',
+          dimValue: '0.0.88',
+          dau: 90,
+          wau: 121,
+          installs: 0,
+        },
+        // Extension whose very first rolled-up day is 2026-08-13 — must stay
+        // hidden everywhere until 00:30 UTC so fleet counts match fleet series.
+        {
+          tenantId,
+          extensionId: brandNew.id,
+          date: '2026-08-13',
+          browser: 'chrome',
+          dim: 'total',
+          dimValue: '',
+          dau: 10,
+          wau: 10,
+          installs: 10,
+        },
+      ])
+
+      const headers = { cookie: sessionCookie }
+
+      // ---- At 00:20 UTC: every endpoint stops at 2026-08-12 ----
+      const preOverview = (await (
+        await request(`/api/v1/analytics/overview?extension=${extension.id}`, { headers })
+      ).json()) as {
+        weeklyActives: number
+        allTimeInstalls: number
+        versions: { version: string; weeklyUsers: number }[]
+      }
+      expect(preOverview).toMatchObject({
+        weeklyActives: 200,
+        allTimeInstalls: 15, // 5 (07-14) + 10 (08-12); excludes 20 (08-13)
+        versions: [{ version: '0.0.87', weeklyUsers: 200 }],
+      })
+
+      const preTotalSeries = (await (
+        await request(`/api/v1/analytics/series?extension=${extension.id}&dim=total&days=30`, { headers })
+      ).json()) as { rows: { date: string }[]; through: string }
+      expect(preTotalSeries.through).toBe('2026-08-12')
+      // Includes the leftmost day (2026-07-14) and excludes 2026-08-13.
+      expect(preTotalSeries.rows.map((r) => r.date)).toEqual(['2026-07-14', '2026-08-12'])
+
+      const preVersionSeries = (await (
+        await request(`/api/v1/analytics/series?extension=${extension.id}&dim=version&days=30`, { headers })
+      ).json()) as { rows: { date: string; dimValue: string }[]; through: string }
+      expect(preVersionSeries.through).toBe('2026-08-12')
+      expect(preVersionSeries.rows.map((r) => `${r.date}:${r.dimValue}`)).toEqual([
+        '2026-07-14:0.0.87',
+        '2026-08-12:0.0.87',
+      ])
+
+      const preFleetOverview = (await (await request('/api/v1/analytics/fleet/overview', { headers })).json()) as {
+        weeklyActives: number
+        allTimeInstalls: number
+        extensionsReporting: number
+      }
+      expect(preFleetOverview).toEqual({ weeklyActives: 200, allTimeInstalls: 15, extensionsReporting: 1 })
+
+      const preFleetSeries = (await (await request('/api/v1/analytics/fleet/series?days=30', { headers })).json()) as {
+        rows: { date: string }[]
+        through: string
+      }
+      expect(preFleetSeries.through).toBe('2026-08-12')
+      expect(preFleetSeries.rows.map((r) => r.date)).toEqual(['2026-07-14', '2026-08-12'])
+
+      const preFleetExt = (await (await request('/api/v1/analytics/fleet/extensions', { headers })).json()) as {
+        extensions: { extensionId: string; weeklyActives: number; allTimeInstalls: number }[]
+      }
+      expect(preFleetExt.extensions).toEqual([
+        { extensionId: extension.id, name: 'Watermark Ext', weeklyActives: 200, allTimeInstalls: 15 },
+      ])
+
+      // ---- At 00:30 UTC: every endpoint flips together to 2026-08-13 ----
+      vi.setSystemTime(new Date('2026-08-14T00:30:00Z'))
+
+      const postOverview = (await (
+        await request(`/api/v1/analytics/overview?extension=${extension.id}`, { headers })
+      ).json()) as {
+        weeklyActives: number
+        allTimeInstalls: number
+        versions: { version: string; weeklyUsers: number }[]
+      }
+      expect(postOverview.weeklyActives).toBe(220)
+      expect(postOverview.allTimeInstalls).toBe(35)
+      expect(postOverview.versions.map((v) => v.version).sort()).toEqual(['0.0.87', '0.0.88'])
+
+      const postVersionSeries = (await (
+        await request(`/api/v1/analytics/series?extension=${extension.id}&dim=version&days=30`, { headers })
+      ).json()) as { rows: { date: string; dimValue: string }[]; through: string }
+      expect(postVersionSeries.through).toBe('2026-08-13')
+      expect(postVersionSeries.rows.some((r) => r.date === '2026-08-13' && r.dimValue === '0.0.88')).toBe(true)
+      // 2026-07-14 is now 31 days back (outside the 30-day window ending 2026-08-13).
+      expect(postVersionSeries.rows.some((r) => r.date === '2026-07-14')).toBe(false)
+
+      const postFleetOverview = (await (await request('/api/v1/analytics/fleet/overview', { headers })).json()) as {
+        weeklyActives: number
+        allTimeInstalls: number
+        extensionsReporting: number
+      }
+      expect(postFleetOverview).toEqual({ weeklyActives: 230, allTimeInstalls: 45, extensionsReporting: 2 })
+
+      const postFleetExt = (await (await request('/api/v1/analytics/fleet/extensions', { headers })).json()) as {
+        extensions: { extensionId: string; weeklyActives: number; allTimeInstalls: number }[]
+      }
+      expect(postFleetExt.extensions.map((e) => e.extensionId)).toEqual([extension.id, brandNew.id])
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('marks tenant analytics private and never caches an error', async () => {

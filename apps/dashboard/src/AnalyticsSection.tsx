@@ -118,13 +118,20 @@ function safeKey(version: string): string {
  * geometry stays continuous. The trim self-corrects daily: a version that
  * pings again tomorrow just extends its own span.
  */
-function versionSeries(
+export function versionSeries(
   rows: AnalyticsSeriesRow[],
   domain: string[],
 ): {
   data: Record<string, string | number | null>[]
   series: { key: string; label: string }[]
 } {
+  // Restrict to dates inside `domain` before ranking and series membership.
+  // Even if total/version series ever straddle the 00:30 UTC watermark flip,
+  // a row outside the plotted domain must not claim a top-N slot or render a
+  // ghost legend entry with zero visible points.
+  const domainIndex = new Map(domain.map((date, i) => [date, i]))
+  const inDomain = rows.filter((r) => domainIndex.has(r.date))
+
   // Series membership must match the plotted metric. This chart draws dau,
   // but rollup rows also exist for wau-only days (the 7-day tail after a
   // version's last active day) — "any row in window" would admit a version
@@ -135,8 +142,8 @@ function versionSeries(
   // the window keep their zero-filled dead days below — that fill is what
   // lets the area geometry collapse continuously to the baseline.
   const windowDau = new Map<string, number>()
-  for (const row of rows) windowDau.set(row.dimValue, (windowDau.get(row.dimValue) ?? 0) + row.dau)
-  rows = rows.filter((r) => (windowDau.get(r.dimValue) ?? 0) > 0)
+  for (const row of inDomain) windowDau.set(row.dimValue, (windowDau.get(row.dimValue) ?? 0) + row.dau)
+  rows = inDomain.filter((r) => (windowDau.get(r.dimValue) ?? 0) > 0)
   if (rows.length === 0) return { data: [], series: [] }
   const lastDate = rows.reduce((max, r) => (r.date > max ? r.date : max), '')
   const latestUsage = new Map<string, number>()
@@ -164,7 +171,6 @@ function versionSeries(
   // rendered as a lone dot at the window edge). The leading zero gives every
   // birth a visible ramp up from the baseline, the trailing zero closes a
   // dead version's band down to it instead of cutting off mid-air.
-  const domainIndex = new Map(domain.map((date, i) => [date, i]))
   const spanStart = new Map<string, number>()
   const spanEnd = new Map<string, number>()
   for (const row of rows) {
@@ -441,6 +447,7 @@ export function AnalyticsSection({ extension }: { extension: Extension }) {
               <XAxis dataKey="date" tickLine={false} axisLine={false} tickFormatter={shortDate} minTickGap={32} />
               <YAxis tickLine={false} axisLine={false} width={40} allowDecimals={false} />
               <ChartTooltip content={<ChartTooltipContent />} />
+              <ChartLegend content={<ChartLegendContent className="flex-wrap gap-x-4 gap-y-1.5" />} />
               {versions.series.map(({ key }) => (
                 <Area
                   key={key}

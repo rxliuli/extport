@@ -1,4 +1,4 @@
-import { and, desc, eq, gte, inArray, sql } from 'drizzle-orm'
+import { and, desc, eq, gte, inArray, lte, sql } from 'drizzle-orm'
 import { Hono, type Context } from 'hono'
 import { cors } from 'hono/cors'
 import { describeRoute, validator } from 'hono-openapi'
@@ -162,6 +162,18 @@ export function latestRolledUpDay(now: Date = new Date()): string {
   return isoDay(new Date(now.getTime() - (preRollup ? 2 : 1) * 24 * 60 * 60 * 1000))
 }
 
+/**
+ * Inclusive start day for a `days`-wide window ending at `through`. Anchoring
+ * to `through` rather than `Date.now()` keeps the returned window truly `days`
+ * wide during the 00:00–00:30 UTC pre-rollup window, when `through` steps back
+ * to day(-2): otherwise the chart's leftmost day (`through - (days - 1)`) fell
+ * before `from` and rendered as a false zero cliff.
+ */
+export function seriesStartDay(through: string, days: number): string {
+  const end = Date.parse(`${through}T00:00:00Z`)
+  return isoDay(new Date(end - (days - 1) * 86_400_000))
+}
+
 // `private` is load-bearing: these are per-tenant figures, and a shared
 // cache holding them would serve one tenant's numbers to another.
 analyticsTenantRoutes.use('*', async (c, next) => {
@@ -265,8 +277,9 @@ analyticsTenantRoutes.get(
     if (!['total', 'version', 'country', 'language', 'os'].includes(dim)) {
       return c.json({ error: 'dim must be one of total, version, country, language, os' }, 400)
     }
-    const days = Math.min(Number.parseInt(c.req.query('days') ?? '90', 10) || 90, 1830)
-    const from = isoDay(new Date(Date.now() - days * 24 * 60 * 60 * 1000))
+    const days = Math.min(Math.max(Number.parseInt(c.req.query('days') ?? '90', 10) || 90, 1), 1830)
+    const through = latestRolledUpDay()
+    const from = seriesStartDay(through, days)
     // Version is client-reported, so restrict it to versions that actually
     // shipped — an unpublished build (dev/unpacked/probe, or a version
     // between two real releases) pings a version no store holds. Empty means
@@ -289,11 +302,12 @@ analyticsTenantRoutes.get(
           eq(analyticsDaily.extensionId, extension.id),
           eq(analyticsDaily.dim, dim as 'total'),
           gte(analyticsDaily.date, from),
+          lte(analyticsDaily.date, through),
           ...(published && published.length > 0 ? [inArray(analyticsDaily.dimValue, published)] : []),
         ),
       )
       .orderBy(analyticsDaily.date)
-    return c.json({ rows, through: latestRolledUpDay() })
+    return c.json({ rows, through })
   },
 )
 
@@ -311,10 +325,22 @@ analyticsTenantRoutes.get(
     const extension = await ownedExtension(c)
     if (!extension) return c.json({ error: 'extension not found' }, 404)
 
+    // Pin every read to the same `through` watermark /series uses: during
+    // 00:15–00:30 UTC the rollup may already have written yesterday's rows,
+    // and reading past `through` made the top cards jump a day ahead of the
+    // charts (e.g. "Latest version adoption 0.0.88 (55%)" while Version
+    // saturation still ended on day(-2)).
+    const through = latestRolledUpDay()
     const [latest] = await db
       .select({ date: analyticsDaily.date })
       .from(analyticsDaily)
-      .where(and(eq(analyticsDaily.extensionId, extension.id), eq(analyticsDaily.dim, 'total')))
+      .where(
+        and(
+          eq(analyticsDaily.extensionId, extension.id),
+          eq(analyticsDaily.dim, 'total'),
+          lte(analyticsDaily.date, through),
+        ),
+      )
       .orderBy(desc(analyticsDaily.date))
       .limit(1)
     if (!latest) return c.json({ weeklyActives: 0, allTimeInstalls: 0, versions: [] })
@@ -334,7 +360,13 @@ analyticsTenantRoutes.get(
     const [allTime] = await db
       .select({ allTimeInstalls: sql<number>`sum(${analyticsDaily.installs})` })
       .from(analyticsDaily)
-      .where(and(eq(analyticsDaily.extensionId, extension.id), eq(analyticsDaily.dim, 'total')))
+      .where(
+        and(
+          eq(analyticsDaily.extensionId, extension.id),
+          eq(analyticsDaily.dim, 'total'),
+          lte(analyticsDaily.date, through),
+        ),
+      )
     // Version share reads wau over wau — same metric as the headline, both
     // exact, so a share can never exceed 100%. (It used to divide yesterday's
     // per-version DAU by the MAU snapshot: cross-granularity, and the
@@ -420,10 +452,13 @@ analyticsTenantRoutes.get(
     const db = c.get('db')
     const tenant = c.get('tenant')
 
+    const through = latestRolledUpDay()
     const [latest] = await db
       .select({ date: analyticsDaily.date })
       .from(analyticsDaily)
-      .where(and(eq(analyticsDaily.tenantId, tenant.id), eq(analyticsDaily.dim, 'total')))
+      .where(
+        and(eq(analyticsDaily.tenantId, tenant.id), eq(analyticsDaily.dim, 'total'), lte(analyticsDaily.date, through)),
+      )
       .orderBy(desc(analyticsDaily.date))
       .limit(1)
     if (!latest) return c.json({ weeklyActives: 0, allTimeInstalls: 0, extensionsReporting: 0 })
@@ -441,11 +476,15 @@ analyticsTenantRoutes.get(
     const [allTime] = await db
       .select({ allTimeInstalls: sql<number>`sum(${analyticsDaily.installs})` })
       .from(analyticsDaily)
-      .where(and(eq(analyticsDaily.tenantId, tenant.id), eq(analyticsDaily.dim, 'total')))
+      .where(
+        and(eq(analyticsDaily.tenantId, tenant.id), eq(analyticsDaily.dim, 'total'), lte(analyticsDaily.date, through)),
+      )
     const [reporting] = await db
       .select({ extensionsReporting: sql<number>`count(distinct ${analyticsDaily.extensionId})` })
       .from(analyticsDaily)
-      .where(and(eq(analyticsDaily.tenantId, tenant.id), eq(analyticsDaily.dim, 'total')))
+      .where(
+        and(eq(analyticsDaily.tenantId, tenant.id), eq(analyticsDaily.dim, 'total'), lte(analyticsDaily.date, through)),
+      )
 
     return c.json({
       weeklyActives: active?.weeklyActives ?? 0,
@@ -468,8 +507,9 @@ analyticsTenantRoutes.get(
     const db = c.get('db')
     const tenant = c.get('tenant')
 
-    const days = Math.min(Number.parseInt(c.req.query('days') ?? '90', 10) || 90, 1830)
-    const from = isoDay(new Date(Date.now() - days * 24 * 60 * 60 * 1000))
+    const days = Math.min(Math.max(Number.parseInt(c.req.query('days') ?? '90', 10) || 90, 1), 1830)
+    const through = latestRolledUpDay()
+    const from = seriesStartDay(through, days)
 
     const rows = await db
       .select({
@@ -485,11 +525,16 @@ analyticsTenantRoutes.get(
       })
       .from(analyticsDaily)
       .where(
-        and(eq(analyticsDaily.tenantId, tenant.id), eq(analyticsDaily.dim, 'total'), gte(analyticsDaily.date, from)),
+        and(
+          eq(analyticsDaily.tenantId, tenant.id),
+          eq(analyticsDaily.dim, 'total'),
+          gte(analyticsDaily.date, from),
+          lte(analyticsDaily.date, through),
+        ),
       )
       .groupBy(analyticsDaily.date, analyticsDaily.browser)
       .orderBy(analyticsDaily.date)
-    return c.json({ rows, through: latestRolledUpDay() })
+    return c.json({ rows, through })
   },
 )
 
@@ -516,6 +561,7 @@ analyticsTenantRoutes.get(
     // rolled-up date specifically (not a shared tenant-wide date — a
     // newly-onboarded extension can lag behind the rest of the fleet by a
     // rollup cycle or more), which isn't a single GROUP BY.
+    const through = latestRolledUpDay()
     const totalRows = await db
       .select({
         extensionId: analyticsDaily.extensionId,
@@ -524,7 +570,9 @@ analyticsTenantRoutes.get(
         installs: analyticsDaily.installs,
       })
       .from(analyticsDaily)
-      .where(and(eq(analyticsDaily.tenantId, tenant.id), eq(analyticsDaily.dim, 'total')))
+      .where(
+        and(eq(analyticsDaily.tenantId, tenant.id), eq(analyticsDaily.dim, 'total'), lte(analyticsDaily.date, through)),
+      )
 
     const latestDateById = new Map<string, string>()
     const allTimeById = new Map<string, number>()
