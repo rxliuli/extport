@@ -84,7 +84,7 @@ function LicensesPage() {
             {pages.isPending ? 'Loading…' : search ? 'No license matches your search.' : 'No licenses yet.'}
           </p>
         ) : (
-          <Table>
+          <Table aria-label="All licenses">
             <TableHeader>
               <TableRow>
                 <TableHead>Key</TableHead>

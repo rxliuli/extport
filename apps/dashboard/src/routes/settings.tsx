@@ -12,11 +12,11 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
   AlertDialogTrigger,
-} from '@/components/ui/alert-dialog'
+} from '@/components/extra/alert-dialog'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { PageHeader, Section, sectionBodyClass, sectionEmptyClass, sectionToolbarClass } from '@/components/Section'
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from '@/components/extra/dialog'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -85,7 +85,7 @@ function ApiKeysSection() {
           value={name}
           onChange={(e) => setName(e.target.value)}
           placeholder="Key name (e.g. ci)"
-          className="h-8 w-full max-w-56"
+          className="h-8 min-w-0 flex-1 sm:max-w-56"
           required
         />
         <Button type="submit" size="sm" aria-label="Create API key" disabled={create.isPending}>
@@ -119,7 +119,7 @@ function ApiKeysSection() {
       )}
 
       {keys.length > 0 && (
-        <Table>
+        <Table aria-label="API keys">
           <TableBody>
             {keys.map((k: ApiKeyRow) => (
               <TableRow key={k.id}>
@@ -404,7 +404,7 @@ function CredentialsSection() {
       }
     >
       {rows.length > 0 && (
-        <Table>
+        <Table aria-label="Store credentials">
           <TableBody>
             {rows.map((row) => (
               <TableRow key={row.id}>
@@ -566,7 +566,7 @@ function PaymentCredentialsSection() {
         {connectedAccountId ? (
           <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-sm">
             <Badge variant="secondary">Connected</Badge>
-            <code className="text-muted-foreground">{connectedAccountId}</code>
+            <code className="min-w-0 break-all text-muted-foreground">{connectedAccountId}</code>
             <div className="ml-auto flex items-center gap-3">
               <span className="text-xs whitespace-nowrap text-muted-foreground">
                 updated {formatDate(stripe!.updatedAt)}

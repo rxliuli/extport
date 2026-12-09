@@ -13,7 +13,7 @@ import {
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Section, sectionBodyClass, sectionEmptyClass } from '@/components/Section'
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from '@/components/extra/dialog'
 import { Input } from '@/components/ui/input'
 import { InputGroup, InputGroupAddon, InputGroupInput, InputGroupText } from '@/components/ui/input-group'
 import { Label } from '@/components/ui/label'
@@ -619,7 +619,7 @@ function PlansCard({ extension, billingMode }: { extension: Extension; billingMo
             : 'No license plans yet. Add a tier with a one-time price and device limit to start issuing codes.'}
         </p>
       ) : (
-        <Table>
+        <Table aria-label="Plans">
           <TableHeader>
             <TableRow>
               <TableHead>Tier</TableHead>
@@ -879,7 +879,7 @@ function SubscriptionsCard({ extension }: { extension: Extension }) {
           No subscriptions yet. Account-based subscriptions appear here as Stripe fulfills recurring checkouts.
         </p>
       ) : (
-        <Table>
+        <Table aria-label="Subscriptions">
           <TableHeader>
             <TableRow>
               <TableHead>User</TableHead>
@@ -1040,7 +1040,7 @@ function LicensesCard({ extension }: { extension: Extension }) {
           No licenses yet. They appear here as your Stripe webhook fulfills purchases, or when you issue one manually.
         </p>
       ) : (
-        <Table>
+        <Table aria-label="Licenses">
           <TableHeader>
             <TableRow>
               <TableHead>Key</TableHead>
@@ -1130,11 +1130,11 @@ export function DevicesDialog({ license }: { license: LicenseRow }) {
       <DialogContent className="sm:max-w-lg">
         <DialogHeader>
           <DialogTitle>
-            Devices · <code className="text-base">{license.key}</code>
+            Devices · <code className="inline-block text-sm sm:text-base">{license.key}</code>
           </DialogTitle>
         </DialogHeader>
         {hasMetadata && (
-          <dl className="grid grid-cols-2 gap-x-4 gap-y-2 rounded-md border bg-muted/40 p-3 text-xs">
+          <dl className="grid grid-cols-1 gap-x-4 gap-y-2 rounded-md border bg-muted/40 p-3 text-xs *:min-w-0 sm:grid-cols-2">
             <div>
               <dt className="text-muted-foreground">Type</dt>
               <dd className="font-medium">{formatEntitlementLabel(row.entitlementType)}</dd>
@@ -1160,13 +1160,13 @@ export function DevicesDialog({ license }: { license: LicenseRow }) {
             {row.externalUserId && (
               <div>
                 <dt className="text-muted-foreground">External user</dt>
-                <dd className="font-mono">{row.externalUserId}</dd>
+                <dd className="font-mono break-all">{row.externalUserId}</dd>
               </div>
             )}
             {row.stripeSubscriptionId && (
-              <div className="col-span-2">
+              <div className="sm:col-span-2">
                 <dt className="text-muted-foreground">Stripe subscription</dt>
-                <dd className="font-mono">{row.stripeSubscriptionId}</dd>
+                <dd className="font-mono break-all">{row.stripeSubscriptionId}</dd>
               </div>
             )}
           </dl>
@@ -1189,7 +1189,7 @@ export function DevicesDialog({ license }: { license: LicenseRow }) {
                   {active.map((device) => (
                     <li
                       key={device.id}
-                      className="flex items-center justify-between gap-3 rounded-md border px-3 py-2 text-sm"
+                      className="flex flex-col items-start gap-2.5 rounded-md border px-3 py-2.5 text-sm sm:flex-row sm:items-center sm:justify-between sm:gap-3 sm:py-2"
                     >
                       <DeviceActivationInfo device={device} />
                       <Button
@@ -1222,7 +1222,7 @@ export function DevicesDialog({ license }: { license: LicenseRow }) {
                     {released.map((device) => (
                       <li
                         key={device.id}
-                        className="flex items-center justify-between gap-3 rounded-md border bg-muted/30 px-3 py-2 text-sm opacity-75"
+                        className="rounded-md border bg-muted/30 px-3 py-2 text-sm opacity-75"
                       >
                         <DeviceActivationInfo device={device} />
                       </li>
@@ -1243,14 +1243,14 @@ function DeviceActivationInfo({ device }: { device: ActivationRow }) {
   const shortFingerprint = `${device.deviceFingerprint.slice(0, 13)}…`
 
   return (
-    <div className="min-w-0 space-y-0.5">
+    <div className="w-full min-w-0 space-y-0.5 sm:w-auto sm:flex-1">
       <div className="flex flex-wrap items-center gap-x-1.5 text-sm">
         {agent.label ? (
           <span className="font-medium" title={device.uaHint ?? undefined}>
             {agent.label}
           </span>
         ) : (
-          <code className="text-xs" title={device.deviceFingerprint}>
+          <code className="text-xs break-all" title={device.deviceFingerprint}>
             {shortFingerprint}
           </code>
         )}
@@ -1264,10 +1264,10 @@ function DeviceActivationInfo({ device }: { device: ActivationRow }) {
         )}
       </div>
       <div className="flex flex-wrap items-center gap-x-1.5 text-xs text-muted-foreground">
-        {device.ipHint && <code className="font-mono">{device.ipHint}</code>}
+        {device.ipHint && <code className="font-mono break-all">{device.ipHint}</code>}
         {device.ipHint && agent.label && <span aria-hidden>·</span>}
         {agent.label && (
-          <code className="font-mono" title={device.deviceFingerprint}>
+          <code className="font-mono break-all" title={device.deviceFingerprint}>
             {shortFingerprint}
           </code>
         )}

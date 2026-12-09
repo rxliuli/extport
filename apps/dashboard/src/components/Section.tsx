@@ -36,14 +36,19 @@ export function Section({
 }) {
   return (
     <section className={cn('space-y-3', className)} aria-label={ariaLabel}>
-      <div className="flex flex-wrap items-end justify-between gap-x-4 gap-y-2">
-        <div className="space-y-0.5">
-          <h2 id={id} className="scroll-mt-6 text-base font-semibold tracking-tight">
-            {title}
-          </h2>
-          {description && <p className="text-sm text-muted-foreground">{description}</p>}
-        </div>
-        {action && <div className="flex shrink-0 items-center gap-2">{action}</div>}
+      <div
+        className={cn(
+          'grid items-center gap-x-4 gap-y-0.5',
+          action ? 'grid-cols-[minmax(0,1fr)_auto]' : 'grid-cols-1',
+        )}
+      >
+        <h2 id={id} className="scroll-mt-6 text-base font-semibold tracking-tight">
+          {title}
+        </h2>
+        {action && <div className="flex shrink-0 items-center gap-2 sm:row-span-2 sm:self-end">{action}</div>}
+        {description && (
+          <p className={cn('text-sm text-muted-foreground', action && 'col-span-full sm:col-span-1')}>{description}</p>
+        )}
       </div>
       <div
         data-slot="card"

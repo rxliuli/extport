@@ -65,7 +65,7 @@ function PurchaseSuccessPage() {
 
   return (
     <PortalShell>
-      <main className="flex flex-1 items-center justify-center p-6">
+      <main className="flex flex-1 items-center justify-center p-4 sm:p-6">
         <Card className="w-full max-w-md">
           {!sessionId ? (
             <CardHeader>
@@ -178,7 +178,7 @@ function ReadyCard({ purchase }: { purchase: Purchase }) {
       </CardHeader>
       <CardContent className="space-y-4">
         <div className="flex items-center gap-2">
-          <code className="flex-1 rounded-md border bg-muted px-4 py-3 font-mono text-lg tracking-wider">
+          <code className="min-w-0 flex-1 rounded-md border bg-muted px-3 py-2.5 font-mono text-sm tracking-wider sm:px-4 sm:py-3 sm:text-lg">
             {purchase.key}
           </code>
           <Button variant="outline" size="icon" onClick={() => void copy()} aria-label="Copy activation code">

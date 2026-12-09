@@ -69,7 +69,7 @@ function targetCells(
   if (target && columns.length > 1 && target.lifecycles.every((l) => l.platform === null)) {
     const lifecycle = target.lifecycles[0]
     return [
-      <TableCell key="all" colSpan={columns.length} className={dim}>
+      <TableCell key={`${columns[0]?.store ?? 'all'}:all`} colSpan={columns.length} className={dim}>
         {lifecycle ? summary(lifecycle) : DASH}
       </TableCell>,
     ]
@@ -77,7 +77,7 @@ function targetCells(
   return columns.map((c) => {
     const lifecycle = target?.lifecycles.find((l) => l.platform === c.platform)
     return (
-      <TableCell key={c.platform ?? 'default'} className={dim}>
+      <TableCell key={`${c.store}:${c.platform ?? 'default'}`} className={dim}>
         {lifecycle ? summary(lifecycle) : DASH}
       </TableCell>
     )
@@ -291,7 +291,7 @@ function ExtensionsPage() {
             </div>
 
             <div className="overflow-hidden rounded-xl border bg-card" data-slot="card">
-              <Table>
+              <Table aria-label="Extensions">
                 <TableHeader>
                   <TableRow>
                     <TableHead className="pl-5">Extension</TableHead>
@@ -363,24 +363,26 @@ function actionKey(item: ActionItem): string {
 
 function ActionRow({ item }: { item: ActionItem }) {
   return (
-    <li className="flex flex-wrap items-start gap-x-3.5 gap-y-2 border-b px-5 py-4 last:border-b-0">
-      <span className={`mt-1.5 size-2 shrink-0 rounded-full ${ACTION_DOT[item.kind]}`} aria-hidden="true" />
-      <div className="min-w-0 flex-[1_1_420px] space-y-1">
-        <div className="flex flex-wrap items-baseline gap-x-2">
-          <Link
-            to="/extensions/$extensionId"
-            params={{ extensionId: item.extensionId }}
-            className="font-semibold underline-offset-4 hover:underline"
-          >
-            {item.extensionName}
-          </Link>
-          <span className="text-muted-foreground">
-            {item.store ? storeName(item.store, item.platform) : 'No stores'}
-          </span>
-          <span className={`text-xs font-semibold ${ACTION_LABEL_TONE[item.kind]}`}>{item.label}</span>
+    <li className="flex flex-wrap items-start gap-x-3.5 gap-y-2.5 border-b px-5 py-4 last:border-b-0">
+      <div className="flex min-w-0 flex-[1_1_280px] items-start gap-3">
+        <span className={`mt-1.5 size-2 shrink-0 rounded-full ${ACTION_DOT[item.kind]}`} aria-hidden="true" />
+        <div className="min-w-0 flex-1 space-y-1">
+          <div className="flex flex-wrap items-baseline gap-x-2">
+            <Link
+              to="/extensions/$extensionId"
+              params={{ extensionId: item.extensionId }}
+              className="font-semibold underline-offset-4 hover:underline"
+            >
+              {item.extensionName}
+            </Link>
+            <span className="text-muted-foreground">
+              {item.store ? storeName(item.store, item.platform) : 'No stores'}
+            </span>
+            <span className={`text-xs font-semibold ${ACTION_LABEL_TONE[item.kind]}`}>{item.label}</span>
+          </div>
+          <p className="line-clamp-3 text-sm leading-relaxed text-muted-foreground">{item.message}</p>
+          {item.raw && <RawDetails text={item.raw} />}
         </div>
-        <p className="line-clamp-3 text-sm leading-relaxed text-muted-foreground">{item.message}</p>
-        {item.raw && <RawDetails text={item.raw} />}
       </div>
       <Button variant="outline" size="sm" asChild className="shrink-0">
         {item.kind === 'credential' ? (
@@ -399,9 +401,9 @@ function ActionRow({ item }: { item: ActionItem }) {
 function GroupedErrorRow({ group }: { group: ActionGroup }) {
   const affected = affectedExtensions(group)
   return (
-    <li className="flex flex-wrap items-start gap-x-3.5 gap-y-2 border-b px-5 py-4 last:border-b-0">
+    <li className="flex items-start gap-3 border-b px-5 py-4 last:border-b-0">
       <span className={`mt-1.5 size-2 shrink-0 rounded-full ${ACTION_DOT.error}`} aria-hidden="true" />
-      <div className="min-w-0 flex-[1_1_420px] space-y-1">
+      <div className="min-w-0 flex-1 space-y-1">
         <div className="flex flex-wrap items-baseline gap-x-2">
           <span className="font-semibold">{STORE_LABEL[group.store]}</span>
           <span className={`text-xs font-semibold ${ACTION_LABEL_TONE.error}`}>

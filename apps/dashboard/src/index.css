@@ -120,5 +120,9 @@
   }
   body {
     @apply bg-background text-foreground;
+    overflow-wrap: break-word;
+  }
+  :where(a, code) {
+    overflow-wrap: anywhere;
   }
 }

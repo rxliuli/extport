@@ -13,7 +13,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
   AlertDialogTrigger,
-} from './components/ui/alert-dialog'
+} from './components/extra/alert-dialog'
 import { Button } from './components/ui/button'
 import { Skeleton } from './components/ui/skeleton'
 import { targetsQuery, tenantSettingsQuery } from './queries'

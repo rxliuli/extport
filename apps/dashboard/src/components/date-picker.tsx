@@ -32,7 +32,11 @@ export function DatePicker({
           {value ? format(value, 'yyyy-MM-dd') : placeholder}
         </Button>
       </PopoverTrigger>
-      <PopoverContent className="w-auto p-0" align="start">
+      <PopoverContent
+        className="max-h-(--radix-popover-content-available-height) w-auto overflow-y-auto p-0"
+        align="start"
+        collisionPadding={16}
+      >
         <Calendar
           mode="single"
           selected={value}

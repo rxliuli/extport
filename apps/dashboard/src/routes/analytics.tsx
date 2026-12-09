@@ -108,7 +108,7 @@ function AnalyticsPage() {
                   <XAxis dataKey="date" tickLine={false} axisLine={false} tickFormatter={shortDate} minTickGap={32} />
                   <YAxis tickLine={false} axisLine={false} width={40} allowDecimals={false} />
                   <ChartTooltip content={<ChartTooltipContent />} />
-                  <ChartLegend content={<ChartLegendContent />} />
+                  <ChartLegend content={<ChartLegendContent className="flex-wrap gap-x-4 gap-y-1.5" />} />
                   {activity.browsers.map((browser) => (
                     <Line
                       key={browser}
@@ -162,7 +162,7 @@ function AnalyticsPage() {
         ) : extensions.length === 0 ? (
           <p className={sectionEmptyClass}>No extensions reporting analytics yet.</p>
         ) : (
-          <Table>
+          <Table aria-label="Analytics by extension">
             <TableHeader>
               <TableRow>
                 <TableHead>Extension</TableHead>

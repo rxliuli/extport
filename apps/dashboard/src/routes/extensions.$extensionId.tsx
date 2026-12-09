@@ -8,13 +8,13 @@ import {
   AlertDialogFooter,
   AlertDialogHeader,
   AlertDialogTitle,
-} from '@/components/ui/alert-dialog'
+} from '@/components/extra/alert-dialog'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { STORE_LABEL as STORE_NAME, storeName } from '@/attention'
 import { RawDetails } from '@/components/RawDetails'
 import { Section, sectionEmptyClass, sectionFooterClass, sectionRowClass } from '@/components/Section'
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from '@/components/extra/dialog'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -263,7 +263,7 @@ export function TargetsSection({ extensionId }: { extensionId: string }) {
       }
     >
       {targets.length > 0 && (
-        <Table>
+        <Table aria-label="Store connections">
           <TableHeader>
             <TableRow>
               <TableHead>Store</TableHead>
@@ -503,7 +503,7 @@ export function VersionMatrixSection({ extensionId }: { extensionId: string }) {
         )}
         {versionNumbers.length > 0 && (
           <>
-            <Table>
+            <Table aria-label="Recent versions">
               <TableHeader>
                 <TableRow>
                   <TableHead>Version</TableHead>
@@ -688,7 +688,7 @@ function ExtensionDetailLayout() {
           <span className="text-foreground">{extension.name}</span>
         </nav>
         <div className="flex flex-wrap items-start gap-4">
-          <div className="space-y-1.5">
+          <div className="min-w-0 space-y-1.5">
             <h1 className="text-2xl font-bold tracking-tight">{extension.name}</h1>
             <div className="flex items-center gap-2 text-muted-foreground">
               <code className="text-xs">{extension.id}</code>
@@ -751,13 +751,13 @@ function ExtensionDetailLayout() {
 
         {/* Real routes rather than tab state so both halves have copyable,
             deep-linkable URLs. */}
-        <nav className="flex items-center gap-6 border-b text-sm font-medium">
+        <nav className="flex items-center gap-6 overflow-x-auto border-b text-sm font-medium">
           {(['publishing', 'licensing', 'analytics'] as const).map((section) => (
             <Link
               key={section}
               to={`/extensions/$extensionId/${section}`}
               params={{ extensionId }}
-              className="-mb-px border-b-2 border-transparent py-2.5 text-muted-foreground transition-colors hover:text-foreground"
+              className="-mb-px shrink-0 border-b-2 border-transparent py-2.5 text-muted-foreground transition-colors hover:text-foreground"
               activeProps={{ className: 'border-foreground! text-foreground' }}
             >
               {section === 'publishing' ? 'Publishing' : section === 'licensing' ? 'Licensing' : 'Analytics'}

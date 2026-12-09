@@ -17,7 +17,7 @@ import {
   DialogHeader,
   DialogTitle,
   DialogTrigger,
-} from '@/components/ui/dialog'
+} from '@/components/extra/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -241,8 +241,10 @@ function PortalPage() {
     <PortalShell
       actions={
         <>
-          <span className="text-sm text-muted-foreground">{licenses.data.email}</span>
-          <Button variant="outline" size="sm" onClick={() => void signOut()}>
+          <span className="min-w-0 truncate text-sm text-muted-foreground" title={licenses.data.email}>
+            {licenses.data.email}
+          </span>
+          <Button variant="outline" size="sm" className="shrink-0" onClick={() => void signOut()}>
             Sign out
           </Button>
         </>
@@ -444,9 +446,9 @@ function SubscriptionInvoicesDialog({ subscription }: { subscription: PortalSubs
                   ? inv.hostedInvoiceUrl
                   : null
               return (
-                <li key={inv.id} className="flex items-center justify-between gap-3 px-3 py-2.5">
-                  <div className="min-w-0 space-y-0.5">
-                    <div className="flex items-center gap-2">
+                <li key={inv.id} className="flex flex-wrap items-center justify-between gap-3 px-3 py-2.5">
+                  <div className="min-w-0 flex-1 space-y-0.5">
+                    <div className="flex flex-wrap items-center gap-2">
                       <span className="font-medium">{formatDate(inv.createdAt)}</span>
                       <span className="text-muted-foreground">{formatInvoiceAmount(inv.amountPaid, inv.currency)}</span>
                       {inv.status && (
@@ -455,10 +457,12 @@ function SubscriptionInvoicesDialog({ subscription }: { subscription: PortalSubs
                         </Badge>
                       )}
                     </div>
-                    {inv.number && <div className="font-mono text-xs text-muted-foreground">{inv.number}</div>}
+                    {inv.number && (
+                      <div className="font-mono text-xs break-all text-muted-foreground">{inv.number}</div>
+                    )}
                   </div>
                   {downloadUrl && (
-                    <Button asChild variant="outline" size="sm">
+                    <Button asChild variant="outline" size="sm" className="shrink-0">
                       <a href={downloadUrl} target="_blank" rel="noreferrer">
                         <Download className="size-3.5" />
                         PDF
@@ -578,7 +582,7 @@ function ChangePlanDialog({ subscription }: { subscription: PortalSubscription }
                   isCurrent && 'cursor-not-allowed opacity-60 hover:bg-transparent',
                 )}
               >
-                <div className="flex flex-wrap items-center gap-2">
+                <div className="flex min-w-0 flex-wrap items-center gap-2">
                   <span className="font-medium">{plan.tier}</span>
                   <Badge variant="outline">{formatPlanInterval(plan.billingInterval)}</Badge>
                   {isCurrent && <Badge variant="secondary">Current</Badge>}
@@ -954,10 +958,10 @@ function KeyRow({ value, muted }: { value: string; muted?: boolean }) {
     setTimeout(() => setCopied(false), 2000)
   }
   return (
-    <div className="flex shrink-0 items-center gap-2">
+    <div className="flex min-w-0 shrink-0 items-center gap-2">
       <code
         className={cn(
-          'flex-1 rounded-md border bg-muted px-2.5 py-1.5 font-mono text-sm tracking-wider sm:flex-none',
+          'min-w-0 flex-1 rounded-md border bg-muted px-2.5 py-1.5 font-mono text-sm tracking-wider sm:flex-none',
           muted && 'text-muted-foreground line-through',
         )}
       >

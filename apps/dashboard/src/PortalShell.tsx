@@ -11,15 +11,15 @@ export function PortalShell({ children, actions }: { children: ReactNode; action
   return (
     <div className="flex min-h-svh flex-col bg-background">
       <header className="border-b">
-        <div className="mx-auto flex h-14 w-full max-w-3xl items-center justify-between px-6">
+        <div className="mx-auto flex h-14 w-full max-w-3xl items-center justify-between gap-3 px-4 sm:px-6">
           {/* The portal is a single page, so this has nowhere useful to
               link back to — points at the marketing site instead, opened
               in a new tab so a curious buyer doesn't lose their signed-in
               portal view. */}
-          <a href={SITE_URL} target="_blank" rel="noreferrer" className="text-lg font-bold tracking-tight">
+          <a href={SITE_URL} target="_blank" rel="noreferrer" className="shrink-0 text-lg font-bold tracking-tight">
             extport
           </a>
-          <div className="flex items-center gap-3">{actions}</div>
+          <div className="flex min-w-0 items-center gap-2 sm:gap-3">{actions}</div>
         </div>
       </header>
       {children}
@@ -27,7 +27,7 @@ export function PortalShell({ children, actions }: { children: ReactNode; action
           runs the licensing — said once, quietly, with the policies that
           cover what extport itself processes. Help lives per purchase. */}
       <footer className="border-t">
-        <div className="mx-auto flex w-full max-w-3xl flex-wrap items-center justify-between gap-x-4 gap-y-1 px-6 py-4 text-xs text-muted-foreground">
+        <div className="mx-auto flex w-full max-w-3xl flex-wrap items-center justify-between gap-x-4 gap-y-1 px-4 py-4 text-xs text-muted-foreground sm:px-6">
           <span>
             Licenses managed by{' '}
             <a href={SITE_URL} target="_blank" rel="noreferrer" className="hover:text-foreground hover:underline">
