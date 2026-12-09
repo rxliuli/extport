@@ -64,14 +64,21 @@ index serves — a full scan of `analytics_daily` (~333k rows) each.
     (avg 3 rows/run across 727 calls/day), and checkout customer reuse.
   - Throttled `api_keys.last_used_at` writes to once per 12h (matching
     `HEARTBEAT_WRITE_INTERVAL_MS`), verified 2026-12-08: ~850 → 2 writes/day (-99.8%).
-- Batch 1 follow-up (2026-12-08, zero-migration): the 24h post-`f6360c2` check
-  found `d1 info` `rows_read_24h` still high (1,330,784 vs 722,808 in `d1 insights`)
-  because the remaining ~573k hidden nightly gap was `DELETE FROM analytics_daily
-  WHERE date = ?` full-scanning all 572,900 rows of `analytics_daily` (no index
-  leads with `date`). Rewrote `runAnalyticsRollup`'s daily delete to scope by
-  `extension_id IN (SELECT id FROM extensions) AND date = ?` (using the primary
-  key prefix `(extension_id, date, ...)` — live D1 measurement: 572,900 → 30 rows
-  read on a fresh night, 6,037 rows on recompute, with zero extra indexes or writes).
+- Batch 1 follow-up (`2a6fe07`, 2026-12-08, zero-migration): the 24h post-`f6360c2`
+  check found `d1 info` `rows_read_24h` still high (1,330,784 vs 722,808 in
+  `d1 insights`) because the remaining ~573k hidden nightly gap was `DELETE FROM
+  analytics_daily WHERE date = ?` full-scanning all 572,900 rows of
+  `analytics_daily` (no index leads with `date`). Rewrote `runAnalyticsRollup`'s
+  daily delete to scope by `extension_id IN (SELECT id FROM extensions) AND
+  date = ?` (using the primary key prefix `(extension_id, date, ...)` — live D1
+  measurement: 572,900 → 30 rows read on a fresh night, 6,037 rows on recompute,
+  with zero extra indexes or writes). Verified in
+  [#7](https://github.com/rxliuli/extport/issues/7#issuecomment-7536354658)
+  (2026-12-09): the `00:15–00:30 UTC` rollup bucket dropped from ~573k+ to
+  8,043 total rows read (25,835 rows written, 6,000 `analytics_daily` rows
+  inserted), eliminating the hidden nightly gap (~0; clean 24h `d1 info`
+  `rows_read_24h` 868,969 vs `d1 insights` 923,838 at 10:01 UTC,
+  [#7](https://github.com/rxliuli/extport/issues/7#issuecomment-7547364138)).
 - The sweep reading all of `deployment_versions` every tick (the slowest
   regular query, growing with every release):
   [#2](https://github.com/rxliuli/extport/issues/2).
