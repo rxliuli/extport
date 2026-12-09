@@ -58,3 +58,294 @@ jobs:
     secrets:
       UPDATER_DISPATCH_APP_CLIENT_ID: ${{ secrets.UPDATER_DISPATCH_APP_CLIENT_ID }}
       UPDATER_DISPATCH_APP_PRIVATE_KEY: ${{ secrets.UPDATER_DISPATCH_APP_PRIVATE_KEY }}
+
+  installer-macos:
+    needs: [version, publish]
+    runs-on: macos-latest
+    permissions:
+      contents: read
+    env:
+      EXTPORT_VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v5
+      - name: Verify install.sh end-to-end on macOS
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Wait for npm registry CDN to propagate the newly published version
+          for i in $(seq 1 24); do
+            if curl -fsS -o /dev/null "https://registry.npmjs.org/@extport/cli/${EXTPORT_VERSION}"; then
+              break
+            fi
+            if [ "$i" = "24" ]; then
+              echo "Timed out waiting for @extport/cli@${EXTPORT_VERSION} on npm" >&2
+              exit 1
+            fi
+            sleep 5
+          done
+
+          sh -n apps/site/public/install.sh
+          WORK="$(mktemp -d)"
+          HOME_DIR="$WORK/home"
+          LINK_DIR="$WORK/bin"
+          mkdir -p "$HOME_DIR" "$LINK_DIR" "$WORK/fixture-ext"
+          cat > "$WORK/fixture-ext/manifest.json" <<'EOF'
+          {
+            "manifest_version": 3,
+            "name": "CI macOS Fixture",
+            "version": "1.0.0",
+            "background": { "service_worker": "bg.js" }
+          }
+          EOF
+          echo 'console.log("ok");' > "$WORK/fixture-ext/bg.js"
+
+          OUT="$(HOME="$HOME_DIR" SHELL="/bin/zsh" PATH="/usr/bin:/bin" EXTPORT_LINK_DIR="$LINK_DIR" /bin/sh apps/site/public/install.sh)"
+          echo "$OUT"
+          echo "$OUT" | grep -Fq "darwin-arm64"
+          echo "$OUT" | grep -Fq '. "$HOME/.extport/env"'
+          echo "$OUT" | grep -Fq "extport port safari"
+          test -L "$LINK_DIR/extport"
+          test -f "$HOME_DIR/.extport/env"
+          test -f "$HOME_DIR/.extport/env.fish"
+          grep -Fq '. "$HOME/.extport/env"' "$HOME_DIR/.zshrc"
+
+          # Verify dot-sourcing ~/.extport/env works immediately in a clean PATH
+          HOME="$HOME_DIR" PATH="/usr/bin:/bin" /bin/sh -eu -c '. "$HOME/.extport/env" && extport --version'
+
+          INSTALLED_VER="$(HOME="$HOME_DIR" PATH="$LINK_DIR:/usr/bin:/bin" extport --version)"
+          echo "Installed version: $INSTALLED_VER"
+          test "$INSTALLED_VER" = "$EXTPORT_VERSION"
+          HOME="$HOME_DIR" PATH="$LINK_DIR:/usr/bin:/bin" extport port firefox "$WORK/fixture-ext" --output "$WORK/out.xpi"
+          test -s "$WORK/out.xpi"
+
+          # Verify idempotent reinstall reuses bundled Node and does not duplicate ~/.zshrc
+          OUT2="$(HOME="$HOME_DIR" SHELL="/bin/zsh" PATH="$LINK_DIR:/usr/bin:/bin" EXTPORT_LINK_DIR="$LINK_DIR" /bin/sh apps/site/public/install.sh)"
+          echo "$OUT2"
+          echo "$OUT2" | grep -Fq "Using bundled Node.js"
+          echo "$OUT2" | grep -Fq "is up to date"
+          test "$(grep -c '# extport' "$HOME_DIR/.zshrc")" = "1"
+
+  installer-linux:
+    needs: [version, publish]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    env:
+      EXTPORT_VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v5
+      - name: Verify install.sh end-to-end on Linux
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Wait for npm registry CDN to propagate the newly published version
+          for i in $(seq 1 24); do
+            if curl -fsS -o /dev/null "https://registry.npmjs.org/@extport/cli/${EXTPORT_VERSION}"; then
+              break
+            fi
+            if [ "$i" = "24" ]; then
+              echo "Timed out waiting for @extport/cli@${EXTPORT_VERSION} on npm" >&2
+              exit 1
+            fi
+            sleep 5
+          done
+
+          sh -n apps/site/public/install.sh
+          WORK="$(mktemp -d)"
+          HOME_DIR="$WORK/home"
+          mkdir -p "$HOME_DIR/.local/bin" "$WORK/fixture-ext"
+          cat > "$WORK/fixture-ext/manifest.json" <<'EOF'
+          {
+            "manifest_version": 3,
+            "name": "CI Linux Fixture",
+            "version": "1.0.0",
+            "background": { "service_worker": "bg.js" }
+          }
+          EOF
+          echo 'console.log("ok");' > "$WORK/fixture-ext/bg.js"
+
+          OUT="$(HOME="$HOME_DIR" PATH="$HOME_DIR/.local/bin:/usr/bin:/bin" /bin/sh apps/site/public/install.sh)"
+          echo "$OUT"
+          echo "$OUT" | grep -Fq "extport port firefox"
+          test -L "$HOME_DIR/.local/bin/extport"
+          test -f "$HOME_DIR/.extport/env"
+          test -f "$HOME_DIR/.extport/env.fish"
+
+          # Verify dot-sourcing ~/.extport/env works immediately in a clean PATH
+          HOME="$HOME_DIR" PATH="/usr/bin:/bin" /bin/sh -eu -c '. "$HOME/.extport/env" && extport --version'
+
+          INSTALLED_VER="$(HOME="$HOME_DIR" PATH="$HOME_DIR/.local/bin:/usr/bin:/bin" extport --version)"
+          echo "Installed version: $INSTALLED_VER"
+          test "$INSTALLED_VER" = "$EXTPORT_VERSION"
+          HOME="$HOME_DIR" PATH="$HOME_DIR/.local/bin:/usr/bin:/bin" extport port firefox "$WORK/fixture-ext" --output "$WORK/out.xpi"
+          test -s "$WORK/out.xpi"
+
+          # Verify idempotent reinstall reuses bundled Node
+          OUT2="$(HOME="$HOME_DIR" PATH="$HOME_DIR/.local/bin:/usr/bin:/bin" /bin/sh apps/site/public/install.sh)"
+          echo "$OUT2"
+          echo "$OUT2" | grep -Fq "Using bundled Node.js"
+          echo "$OUT2" | grep -Fq "is up to date"
+
+  installer-windows:
+    needs: [version, publish]
+    runs-on: windows-latest
+    permissions:
+      contents: read
+    env:
+      EXTPORT_VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Build and pack local @extport/cli
+        shell: pwsh
+        run: |
+          pnpm --filter @extport/cli build
+          New-Item -ItemType Directory -Force -Path "$env:RUNNER_TEMP\cli-pack" | Out-Null
+          Push-Location packages/cli
+          pnpm pack --pack-destination "$env:RUNNER_TEMP\cli-pack"
+          Pop-Location
+      - name: Verify install.ps1 via PowerShell 5.1 (irm | iex flow, port firefox, idempotency, upgrade)
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          try {
+            [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+          } catch {}
+
+          # Wait for npm registry CDN to propagate the newly published version
+          $expectedVersion = $env:EXTPORT_VERSION
+          $ready = $false
+          for ($i = 1; $i -le 24; $i++) {
+            try {
+              $res = Invoke-WebRequest -Uri "https://registry.npmjs.org/@extport/cli/$expectedVersion" -UseBasicParsing -ErrorAction Stop
+              if ($res.StatusCode -eq 200) {
+                $ready = $true
+                break
+              }
+            } catch {}
+            Start-Sleep -Seconds 5
+          }
+          if (-not $ready) {
+            throw "Timed out waiting for @extport/cli@$expectedVersion on npm"
+          }
+
+          $work = Join-Path $env:RUNNER_TEMP "extport-win-e2e"
+          $installHome = Join-Path $work ".extport"
+          $fixtureDir = Join-Path $work "fixture-ext"
+          New-Item -ItemType Directory -Force -Path $fixtureDir | Out-Null
+          $manifestJson = @'
+          {
+            "manifest_version": 3,
+            "name": "CI Windows Fixture",
+            "version": "1.0.0",
+            "background": { "service_worker": "bg.js" }
+          }
+          '@
+          [IO.File]::WriteAllText((Join-Path $fixtureDir "manifest.json"), $manifestJson, [Text.UTF8Encoding]::new($false))
+          [IO.File]::WriteAllText((Join-Path $fixtureDir "bg.js"), 'console.log("ok");', [Text.UTF8Encoding]::new($false))
+
+          $env:EXTPORT_HOME = $installHome
+          # Simulate `irm https://extport.dev/install.ps1 | iex`
+          Invoke-Expression (Get-Content -LiteralPath "apps\site\public\install.ps1" -Raw -Encoding UTF8)
+
+          if (-not (Test-Path -LiteralPath (Join-Path $installHome "bin\extport.cmd"))) {
+            throw "extport.cmd was not created"
+          }
+          if (-not (Test-Path -LiteralPath (Join-Path $installHome "bin\extport"))) {
+            throw "POSIX extport wrapper for Git Bash was not created"
+          }
+          $envPs1 = Join-Path $installHome "env.ps1"
+          if (-not (Test-Path -LiteralPath $envPs1)) {
+            throw "env.ps1 was not created"
+          }
+          if (-not (Test-Path -LiteralPath (Join-Path $installHome "env"))) {
+            throw "POSIX env file for Git Bash was not created"
+          }
+
+          # Verify dot-sourcing env.ps1 activates extport in a fresh shell without extport on PATH
+          $dotOut = & powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "`$env:Path = 'C:\Windows\System32;C:\Windows'; . '$envPs1'; . '$envPs1'; extport --version"
+          if ($LASTEXITCODE -ne 0 -or -not ($dotOut | Out-String).Trim()) {
+            throw "Dot-sourcing env.ps1 failed to activate extport"
+          }
+
+          # Must work immediately in this same PowerShell session
+          $ver = (& extport --version | Out-String).Trim()
+          Write-Host "Installed version: $ver"
+          if ($ver -ne $expectedVersion) { throw "Expected extport version $expectedVersion, got $ver" }
+
+          $outXpi = Join-Path $work "out.xpi"
+          & extport port firefox $fixtureDir --output $outXpi
+          if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $outXpi)) {
+            throw "extport port firefox failed on Windows"
+          }
+
+          # Verify idempotent reinstall (reuses bundled Node and does not duplicate User PATH)
+          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "apps\site\public\install.ps1"
+          if ($LASTEXITCODE -ne 0) { throw "Idempotent reinstall failed" }
+
+          $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
+          $binDir = Join-Path $installHome 'bin'
+          $matches = @($userPath -split ';' | Where-Object { $_.Trim().TrimEnd('\') -ieq $binDir })
+          if ($matches.Count -ne 1) {
+            throw "Expected binDir exactly once in User PATH, found $($matches.Count)"
+          }
+
+          # Install locally built CLI tarball and verify Windows `extport upgrade --force`
+          $localTgz = (Get-ChildItem -Path "$env:RUNNER_TEMP\cli-pack" -Filter "*.tgz" | Select-Object -First 1).FullName
+          $nodeExe = Join-Path $installHome "node\node.exe"
+          $serverJs = @'
+          const http = require("node:http");
+          const fs = require("node:fs");
+          const { spawn } = require("node:child_process");
+          const ps1 = fs.readFileSync("apps/site/public/install.ps1", "utf8");
+          const tgz = fs.readFileSync(process.env.LOCAL_TGZ);
+          const srv = http.createServer((req, res) => {
+            if (req.url === "/install.ps1") {
+              res.writeHead(200, { "content-type": "text/plain; charset=utf-8" });
+              res.end(ps1);
+            } else if (req.url === "/cli.tgz") {
+              res.writeHead(200, { "content-type": "application/gzip" });
+              res.end(tgz);
+            } else {
+              res.writeHead(404).end();
+            }
+          });
+          srv.listen(0, "127.0.0.1", () => {
+            const port = srv.address().port;
+            const env = {
+              ...process.env,
+              EXTPORT_INSTALL_SCRIPT_URL: `http://127.0.0.1:${port}/install.ps1`,
+              EXTPORT_TARBALL_URL: `http://127.0.0.1:${port}/cli.tgz`,
+            };
+            const first = spawn("powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "apps/site/public/install.ps1"], {
+              stdio: "inherit",
+              env,
+            });
+            first.on("close", (code1) => {
+              if (code1 !== 0) return srv.close(() => process.exit(code1 ?? 1));
+              const upg = spawn("cmd.exe", ["/c", `${process.env.EXTPORT_HOME}\\bin\\extport.cmd`, "upgrade", "--force"], {
+                stdio: "inherit",
+                env,
+              });
+              upg.on("close", (code2) => srv.close(() => process.exit(code2 ?? 1)));
+            });
+          });
+          '@
+          $serverFile = Join-Path $work "upgrade-e2e.cjs"
+          [IO.File]::WriteAllText($serverFile, $serverJs, [Text.UTF8Encoding]::new($false))
+          $env:LOCAL_TGZ = $localTgz
+          & $nodeExe $serverFile
+          if ($LASTEXITCODE -ne 0) { throw "Windows extport upgrade --force E2E failed" }
+      - name: Verify Git Bash wrapper and env script work on Windows
+        shell: bash
+        run: |
+          set -euo pipefail
+          EXTPORT_HOME="$RUNNER_TEMP/extport-win-e2e/.extport"
+          export EXTPORT_HOME
+          . "$EXTPORT_HOME/env"
+          extport --version
