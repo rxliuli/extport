@@ -27,7 +27,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Skeleton } from '@/components/ui/skeleton'
 import { parseListingUrl } from '@/lib/store-listing-url'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
-import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
+import { TapTooltip } from '@/components/TapTooltip'
 import { credentialsQuery, extensionQuery, POLL_MS, targetsQuery, timelineQuery } from '@/queries'
 import { ageDays, formatDate, relativeTime, summarizeStoreError } from '@/status'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -528,16 +528,14 @@ export function VersionMatrixSection({ extensionId }: { extensionId: string }) {
                       const { Icon, className, label } = CELL[row.status]
                       return (
                         <TableCell key={column.key} className="text-center">
-                          <Tooltip>
-                            <TooltipTrigger asChild>
-                              {/* Icon only — age, statusDetail, and exactly what "in review"
-                                    means for this row all live in the tooltip, not duplicated here. */}
-                              <span className={`inline-flex items-center ${className} ${wasLive ? 'opacity-35' : ''}`}>
-                                <Icon size={16} strokeWidth={2.25} aria-label={label} />
-                              </span>
-                            </TooltipTrigger>
-                            <TooltipContent>{cellTitle(row, isCurrentLive)}</TooltipContent>
-                          </Tooltip>
+                          {/* Icon only — age, statusDetail, and exactly what "in review"
+                                means for this row all live in the tooltip, not duplicated here. */}
+                          <TapTooltip
+                            content={cellTitle(row, isCurrentLive)}
+                            className={`-m-1 p-1 ${className} ${wasLive ? 'opacity-35' : ''}`}
+                          >
+                            <Icon size={16} strokeWidth={2.25} aria-label={label} />
+                          </TapTooltip>
                         </TableCell>
                       )
                     })}
@@ -554,7 +552,7 @@ export function VersionMatrixSection({ extensionId }: { extensionId: string }) {
                   </span>
                 )
               })}
-              <span>— hover a cell for details</span>
+              <span>— hover or tap a cell for details</span>
             </p>
           </>
         )}

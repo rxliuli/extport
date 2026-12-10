@@ -35,7 +35,8 @@ import { licensesInfiniteQuery, paymentCredentialsQuery, plansQuery, subscriptio
 import { formatDate } from '@/status'
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
-import { ChevronDown, Lock, Plus } from 'lucide-react'
+import { ChevronDown, Plus } from 'lucide-react'
+import { TapTooltip } from '@/components/TapTooltip'
 import { useId, useRef, useState } from 'react'
 import { toast } from 'sonner'
 
@@ -155,30 +156,19 @@ export function LicenseBuyerCell({
 
 export function LicenseStatusBadge({ status }: { status: 'locked' | 'refunded' }) {
   if (status === 'locked') {
-    return (
-      <Badge
-        variant="outline"
-        className="border-amber-300/80 bg-amber-100 text-amber-900 dark:border-amber-800/80 dark:bg-amber-950/80 dark:text-amber-200"
-      >
-        <Lock aria-hidden="true" />
-        locked
-      </Badge>
-    )
+    return <span className="font-medium text-amber-600 dark:text-amber-400">locked</span>
   }
-  return <Badge variant="destructive">refunded</Badge>
+  return <span className="font-medium text-destructive">refunded</span>
 }
 
 export function LicenseStatusCell({ license }: { license: LicenseRow }) {
   if (license.status === 'locked') {
-    return (
-      <div className="flex flex-col items-start gap-0.5">
+    return license.revokedReason ? (
+      <TapTooltip content={license.revokedReason}>
         <LicenseStatusBadge status="locked" />
-        {license.revokedReason && (
-          <span className="max-w-48 truncate text-xs text-muted-foreground" title={license.revokedReason}>
-            {license.revokedReason}
-          </span>
-        )}
-      </div>
+      </TapTooltip>
+    ) : (
+      <LicenseStatusBadge status="locked" />
     )
   }
   if (license.status !== 'active') {
@@ -1298,7 +1288,13 @@ function RevokeLicenseDialog({ license }: { license: LicenseRow }) {
             </p>
           )}
           <DialogFooter>
-            <Button ref={cancelRef} type="button" variant="outline" disabled={revoke.isPending} onClick={() => setOpen(false)}>
+            <Button
+              ref={cancelRef}
+              type="button"
+              variant="outline"
+              disabled={revoke.isPending}
+              onClick={() => setOpen(false)}
+            >
               Cancel
             </Button>
             <Button type="submit" variant="destructive" disabled={revoke.isPending}>
@@ -1366,9 +1362,7 @@ export function DevicesDialog({ license }: { license: LicenseRow }) {
           >
             <div className="flex flex-wrap items-center gap-2">
               <LicenseStatusBadge status={row.status} />
-              {latestRevoked && (
-                <span className="text-muted-foreground">on {formatDate(latestRevoked.createdAt)}</span>
-              )}
+              {latestRevoked && <span className="text-muted-foreground">on {formatDate(latestRevoked.createdAt)}</span>}
             </div>
             {row.status === 'locked' ? (
               <p className="text-muted-foreground">
@@ -1468,10 +1462,7 @@ export function DevicesDialog({ license }: { license: LicenseRow }) {
                 {showReleased && (
                   <ul className="mt-2 space-y-2">
                     {released.map((device) => (
-                      <li
-                        key={device.id}
-                        className="rounded-md border bg-muted/30 px-3 py-2 text-sm opacity-75"
-                      >
+                      <li key={device.id} className="rounded-md border bg-muted/30 px-3 py-2 text-sm opacity-75">
                         <DeviceActivationInfo device={device} />
                       </li>
                     ))}
