@@ -187,6 +187,10 @@ export interface LicenseRow {
   tier: string
   extensionId: string
   extensionName: string
+  /** Latest manual revocation note when status === 'locked' (tenant-only). */
+  revokedReason?: string | null
+  /** ISO date string of latest revocation when status === 'locked'. */
+  revokedAt?: string | null
   /** ISO date string (Date -> JSON) */
   createdAt: string
 }
@@ -203,6 +207,24 @@ export interface ActivationRow {
   ipHint: string | null
   uaHint: string | null
   geoHint: string | null
+}
+
+export interface LicenseEventRow {
+  id: string
+  type:
+    | 'issued'
+    | 'activated'
+    | 'seat_released'
+    | 'revoked'
+    | 'reset'
+    | 'renewed'
+    | 'subscription_updated'
+    | 'payment_failed'
+    | 'canceled'
+    | 'expired'
+  payload: Record<string, unknown>
+  /** ISO date string (Date -> JSON) */
+  createdAt: string
 }
 
 export interface SubscriptionRow {

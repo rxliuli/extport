@@ -5,7 +5,7 @@ import { PageHeader, Section, sectionBodyClass, sectionEmptyClass, sectionToolba
 import { ChartContainer, ChartTooltip, ChartTooltipContent, type ChartConfig } from '@/components/ui/chart'
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from '@/components/ui/input-group'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
-import { DevicesDialog, formatAmount, LicenseBuyerCell, LicensePlanCell, LicenseStatusCell } from '@/LicensingSection'
+import { formatAmount, LicenseBuyerCell, LicensePlanCell, LicenseRowActions, LicenseStatusCell } from '@/LicensingSection'
 import { globalLicensesQuery, licensesOverviewQuery, type LicensesOverview } from '@/queries'
 import { formatDate } from '@/status'
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
@@ -128,7 +128,7 @@ function LicensesPage() {
                   <TableCell className="text-muted-foreground">{license.source.replace('_webhook', '')}</TableCell>
                   <TableCell className="text-muted-foreground">{formatDate(license.createdAt)}</TableCell>
                   <TableCell>
-                    <DevicesDialog license={license} />
+                    <LicenseRowActions license={license} />
                   </TableCell>
                 </TableRow>
               ))}

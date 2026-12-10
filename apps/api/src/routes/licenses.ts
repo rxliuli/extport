@@ -1,6 +1,6 @@
 import { newId } from '@extport/shared'
 import { and, desc, eq, gte, inArray, ne, or, sql } from 'drizzle-orm'
-import { Hono } from 'hono'
+import { Hono, type Context } from 'hono'
 import { describeRoute, validator } from 'hono-openapi'
 import * as v from 'valibot'
 import { activations, extensions, licenseEvents, licenses, plans } from '../db'
@@ -71,9 +71,39 @@ route.get(
       .orderBy(desc(licenses.createdAt), desc(licenses.id))
       .limit(PAGE_SIZE + 1)
 
-    const page = rows
+    const basePage = rows
       .slice(0, PAGE_SIZE)
       .map((r) => ({ ...r.license, tier: r.tier, extensionId: r.extensionId, extensionName: r.extensionName }))
+
+    // Only query license_events when the current page actually contains locked
+    // licenses — keeps the common all-active listing at zero extra D1 reads.
+    const lockedIds = basePage.filter((l) => l.status === 'locked').map((l) => l.id)
+    const latestRevokedByLicense = new Map<string, { reason: string | null; at: string }>()
+    if (lockedIds.length > 0) {
+      const revokedRows = await db
+        .select({
+          licenseId: licenseEvents.licenseId,
+          payload: licenseEvents.payload,
+          createdAt: licenseEvents.createdAt,
+        })
+        .from(licenseEvents)
+        .where(and(inArray(licenseEvents.licenseId, lockedIds), eq(licenseEvents.type, 'revoked')))
+        .orderBy(desc(licenseEvents.createdAt), desc(licenseEvents.id))
+      for (const ev of revokedRows) {
+        if (latestRevokedByLicense.has(ev.licenseId)) continue
+        const rawReason = typeof ev.payload['reason'] === 'string' ? ev.payload['reason'].trim() : ''
+        latestRevokedByLicense.set(ev.licenseId, { reason: rawReason || null, at: ev.createdAt })
+      }
+    }
+
+    const page = basePage.map((license) => {
+      const revoked = license.status === 'locked' ? latestRevokedByLicense.get(license.id) : undefined
+      return {
+        ...license,
+        revokedReason: revoked?.reason ?? null,
+        revokedAt: revoked?.at ?? null,
+      }
+    })
     const last = page[page.length - 1]
     const nextCursor = rows.length > PAGE_SIZE ? `${last!.createdAt}~${last!.id}` : null
     return c.json({ licenses: page, nextCursor })
@@ -230,7 +260,7 @@ route.post(
 route.get(
   '/:id',
   describeRoute({
-    summary: 'Get a license with its activations',
+    summary: 'Get a license with its activations and events',
     responses: { 200: { description: 'OK' }, 404: { description: 'Not found' } },
     tags: ['Licensing'],
   }),
@@ -248,7 +278,114 @@ route.get(
       .from(activations)
       .where(eq(activations.licenseId, license.id))
       .orderBy(activations.activatedAt)
-    return c.json({ license, plan: plan ?? null, activations: deviceRows })
+    const eventRows = await db
+      .select()
+      .from(licenseEvents)
+      .where(eq(licenseEvents.licenseId, license.id))
+      .orderBy(desc(licenseEvents.createdAt), desc(licenseEvents.id))
+    return c.json({ license, plan: plan ?? null, activations: deviceRows, events: eventRows })
+  },
+)
+
+const revokeBodySchema = v.object({
+  reason: v.optional(
+    v.pipe(v.string('reason must be a string'), v.trim(), v.maxLength(500, 'reason must be at most 500 characters')),
+  ),
+})
+
+// Accept either an empty body or a JSON object `{ reason?: string }` so simple
+// `POST /licenses/:id/revoke` calls from curl/scripts don't fail on empty body.
+async function parseOptionalRevokeBody(
+  c: Context<AppEnv>,
+): Promise<{ ok: true; reason?: string } | { ok: false; error: string }> {
+  const raw = await c.req.text()
+  if (!raw.trim()) return { ok: true }
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(raw)
+  } catch {
+    return { ok: false, error: 'Malformed JSON in request body' }
+  }
+  const result = v.safeParse(revokeBodySchema, parsed)
+  if (!result.success) {
+    return { ok: false, error: result.issues[0]?.message ?? 'invalid request' }
+  }
+  const reason = result.output.reason || undefined
+  return { ok: true, reason }
+}
+
+// Permanently locks a license (status -> 'locked') without issuing a Stripe
+// refund — used for wrong-product exchanges, manual issuance cleanup, or key
+// leaks. Device activation rows are preserved for auditability;
+// isLicenseEntitled rejects locked licenses on every check/activate.
+route.post(
+  '/:id/revoke',
+  describeRoute({
+    tags: ['Licensing'],
+    summary: 'Revoke (permanently lock) a license',
+    description:
+      'Permanently sets a license status to `locked` and records a `revoked` audit event without touching Stripe. Idempotent when already `locked`; returns 409 for `refunded` licenses.',
+    requestBody: {
+      required: false,
+      content: {
+        'application/json': {
+          schema: {
+            type: 'object',
+            properties: {
+              reason: {
+                type: 'string',
+                maxLength: 500,
+                description: 'Optional internal note recorded in license_events (not shown to buyers).',
+              },
+            },
+          },
+        },
+      },
+    },
+    responses: {
+      200: { description: 'Revoked (idempotent if already locked)' },
+      400: { description: 'Invalid request body' },
+      404: { description: 'License not found' },
+      409: { description: 'License is already refunded' },
+    },
+  }),
+  async (c) => {
+    const parsed = await parseOptionalRevokeBody(c)
+    if (!parsed.ok) return c.json({ error: parsed.error }, 400)
+
+    const db = c.get('db')
+    const tenant = c.get('tenant')
+    const id = c.req.param('id')
+    const [license] = await db
+      .select()
+      .from(licenses)
+      .where(and(eq(licenses.tenantId, tenant.id), eq(licenses.id, id)))
+    if (!license) return c.json({ error: 'not found' }, 404)
+    if (license.status === 'refunded') return c.json({ error: 'license is already refunded' }, 409)
+    if (license.status === 'locked') return c.json({ license })
+
+    // Conditional update guards against concurrent revoke/refund races so we
+    // never emit duplicate events or overwrite a concurrent refund.
+    const [updated] = await db
+      .update(licenses)
+      .set({ status: 'locked' })
+      .where(and(eq(licenses.id, license.id), eq(licenses.status, 'active')))
+      .returning()
+    if (!updated) {
+      const [current] = await db.select().from(licenses).where(eq(licenses.id, license.id))
+      if (!current) return c.json({ error: 'not found' }, 404)
+      if (current.status === 'refunded') return c.json({ error: 'license is already refunded' }, 409)
+      return c.json({ license: current })
+    }
+
+    await db.insert(licenseEvents).values({
+      id: newId('licenseEvent'),
+      tenantId: tenant.id,
+      licenseId: license.id,
+      type: 'revoked',
+      payload: { by: 'tenant', ...(parsed.reason ? { reason: parsed.reason } : {}) },
+    })
+    return c.json({ license: updated })
   },
 )
 

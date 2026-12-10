@@ -23,6 +23,7 @@ import { Label } from '@/components/ui/label'
 import { Skeleton } from '@/components/ui/skeleton'
 import { parseDeviceAgent } from '@/lib/device-info'
 import { cn } from '@/lib/utils'
+import { LicenseStatusBadge } from '@/LicensingSection'
 import { PortalShell } from '@/PortalShell'
 import { formatDate } from '@/status'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -863,25 +864,24 @@ function LicenseRow({ license }: { license: PortalLicense }) {
           <div className="flex flex-wrap items-center gap-2">
             <span className="font-semibold">{license.productName}</span>
             <Badge variant="secondary">{license.tier}</Badge>
-            {license.entitlementType === 'recurring' && (
-              <Badge
-                variant={
-                  license.status !== 'active' ||
-                  license.subscriptionStatus === 'expired' ||
-                  license.subscriptionStatus === 'past_due'
-                    ? 'destructive'
-                    : 'outline'
-                }
-              >
-                {license.status !== 'active'
-                  ? license.status
-                  : license.cancelAtPeriodEnd && license.subscriptionStatus === 'active'
+            {license.entitlementType === 'recurring' &&
+              (license.status !== 'active' ? (
+                <LicenseStatusBadge status={license.status} />
+              ) : (
+                <Badge
+                  variant={
+                    license.subscriptionStatus === 'expired' || license.subscriptionStatus === 'past_due'
+                      ? 'destructive'
+                      : 'outline'
+                  }
+                >
+                  {license.cancelAtPeriodEnd && license.subscriptionStatus === 'active'
                     ? 'canceling'
                     : (license.subscriptionStatus?.replace('_', ' ') ?? 'subscription')}
-              </Badge>
-            )}
-            {license.entitlementType !== 'recurring' && inactive && (
-              <Badge variant="destructive">{license.status}</Badge>
+                </Badge>
+              ))}
+            {license.entitlementType !== 'recurring' && license.status !== 'active' && (
+              <LicenseStatusBadge status={license.status} />
             )}
           </div>
           <div className="flex flex-wrap items-center gap-x-1.5 text-xs text-muted-foreground">

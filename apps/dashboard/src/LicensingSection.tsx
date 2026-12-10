@@ -6,6 +6,7 @@ import {
   type BillingMode,
   type EntitlementType,
   type Extension,
+  type LicenseEventRow,
   type LicenseRow,
   type Plan,
   type SubscriptionRow,
@@ -13,7 +14,15 @@ import {
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Section, sectionBodyClass, sectionEmptyClass } from '@/components/Section'
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from '@/components/extra/dialog'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+  DialogTrigger,
+} from '@/components/extra/dialog'
 import { Input } from '@/components/ui/input'
 import { InputGroup, InputGroupAddon, InputGroupInput, InputGroupText } from '@/components/ui/input-group'
 import { Label } from '@/components/ui/label'
@@ -26,8 +35,8 @@ import { licensesInfiniteQuery, paymentCredentialsQuery, plansQuery, subscriptio
 import { formatDate } from '@/status'
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
-import { ChevronDown, Plus } from 'lucide-react'
-import { useState } from 'react'
+import { ChevronDown, Lock, Plus } from 'lucide-react'
+import { useId, useRef, useState } from 'react'
 import { toast } from 'sonner'
 
 // The tenant-side licensing UI: plans (one row per tier + billing model),
@@ -144,9 +153,36 @@ export function LicenseBuyerCell({
   )
 }
 
+export function LicenseStatusBadge({ status }: { status: 'locked' | 'refunded' }) {
+  if (status === 'locked') {
+    return (
+      <Badge
+        variant="outline"
+        className="border-amber-300/80 bg-amber-100 text-amber-900 dark:border-amber-800/80 dark:bg-amber-950/80 dark:text-amber-200"
+      >
+        <Lock aria-hidden="true" />
+        locked
+      </Badge>
+    )
+  }
+  return <Badge variant="destructive">refunded</Badge>
+}
+
 export function LicenseStatusCell({ license }: { license: LicenseRow }) {
+  if (license.status === 'locked') {
+    return (
+      <div className="flex flex-col items-start gap-0.5">
+        <LicenseStatusBadge status="locked" />
+        {license.revokedReason && (
+          <span className="max-w-48 truncate text-xs text-muted-foreground" title={license.revokedReason}>
+            {license.revokedReason}
+          </span>
+        )}
+      </div>
+    )
+  }
   if (license.status !== 'active') {
-    return <Badge variant="destructive">{license.status}</Badge>
+    return <LicenseStatusBadge status={license.status} />
   }
   if (license.entitlementType !== 'recurring') {
     return <span className="text-muted-foreground">active</span>
@@ -1074,7 +1110,7 @@ function LicensesCard({ extension }: { extension: Extension }) {
                 <TableCell className="text-muted-foreground">{license.source.replace('_webhook', '')}</TableCell>
                 <TableCell className="text-muted-foreground">{formatDate(license.createdAt)}</TableCell>
                 <TableCell>
-                  <DevicesDialog license={license} />
+                  <LicenseRowActions license={license} />
                 </TableCell>
               </TableRow>
             ))}
@@ -1097,13 +1133,194 @@ function LicensesCard({ extension }: { extension: Extension }) {
   )
 }
 
+export function LicenseRowActions({ license }: { license: LicenseRow }) {
+  return (
+    <div className="flex items-center justify-end gap-1">
+      {license.status === 'active' && <RevokeLicenseDialog license={license} />}
+      <DevicesDialog license={license} />
+    </div>
+  )
+}
+
+const REVOKE_REASON_PRESETS = ['Wrong product exchange', 'Manual / test cleanup', 'Key leaked / abuse'] as const
+const REASON_NONE = '__none__'
+const REASON_OTHER = '__other__'
+
+function RevokeLicenseDialog({ license }: { license: LicenseRow }) {
+  const queryClient = useQueryClient()
+  const [open, setOpen] = useState(false)
+  const [reasonChoice, setReasonChoice] = useState<string>('')
+  const [customReason, setCustomReason] = useState('')
+  const [formError, setFormError] = useState<string | null>(null)
+  const cancelRef = useRef<HTMLButtonElement>(null)
+  const customReasonRef = useRef<HTMLInputElement>(null)
+  const pendingFocusCustomRef = useRef(false)
+  const reasonSelectId = useId()
+  const customReasonId = useId()
+  const reasonHintId = useId()
+
+  const revoke = useMutation({
+    mutationFn: (note: string) =>
+      api<{ license: LicenseRow }>(`/api/v1/licenses/${license.id}/revoke`, {
+        method: 'POST',
+        body: JSON.stringify(note ? { reason: note } : {}),
+      }),
+    onSuccess: () => {
+      setOpen(false)
+      setReasonChoice('')
+      setCustomReason('')
+      setFormError(null)
+      toast.success(`Revoked ${license.key}`)
+      void queryClient.invalidateQueries({ queryKey: ['licenses'] })
+    },
+    onError: (err) => setFormError(errorMessage(err)),
+  })
+
+  function resolveReason(): string {
+    if (!reasonChoice || reasonChoice === REASON_NONE) return ''
+    if (reasonChoice === REASON_OTHER) return customReason.trim()
+    return reasonChoice
+  }
+
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={(next: boolean) => {
+        setOpen(next)
+        if (!next) {
+          setReasonChoice('')
+          setCustomReason('')
+          setFormError(null)
+        }
+      }}
+    >
+      <DialogTrigger asChild>
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          className="text-destructive hover:bg-destructive/10 hover:text-destructive"
+          aria-label={`Revoke license ${license.key}`}
+        >
+          Revoke
+        </Button>
+      </DialogTrigger>
+      <DialogContent
+        onOpenAutoFocus={(e: Event) => {
+          // Safe default in an irreversible destructive confirmation: focus
+          // Cancel so an accidental Enter/Space cannot revoke the license.
+          e.preventDefault()
+          cancelRef.current?.focus()
+        }}
+      >
+        <DialogHeader>
+          <DialogTitle>Revoke license?</DialogTitle>
+          <DialogDescription>
+            This permanently locks <code className="text-xs text-foreground">{license.key}</code> for{' '}
+            <span className="font-medium text-foreground">{license.buyerEmail}</span>. New activations are blocked
+            immediately and already-activated devices lose access on their next online check. No Stripe refund is
+            issued. This cannot be undone — issue a new license if you need to re-grant access.
+          </DialogDescription>
+        </DialogHeader>
+        <form
+          className="flex flex-col gap-3"
+          onSubmit={(e) => {
+            e.preventDefault()
+            setFormError(null)
+            revoke.mutate(resolveReason())
+          }}
+        >
+          <div className="space-y-2">
+            <div className="space-y-1">
+              <Label htmlFor={reasonSelectId}>Reason (optional)</Label>
+              <p id={reasonHintId} className="text-xs text-muted-foreground">
+                Shown in your licenses table — never shown to the buyer.
+              </p>
+            </div>
+            <Select
+              value={reasonChoice}
+              onValueChange={(value: string) => {
+                if (value === REASON_NONE) {
+                  setReasonChoice('')
+                  setCustomReason('')
+                } else {
+                  setReasonChoice(value)
+                  if (value === REASON_OTHER) {
+                    pendingFocusCustomRef.current = true
+                  } else {
+                    setCustomReason('')
+                  }
+                }
+              }}
+            >
+              <SelectTrigger id={reasonSelectId} className="w-full" aria-describedby={reasonHintId}>
+                <SelectValue placeholder="Select a reason (optional)" />
+              </SelectTrigger>
+              <SelectContent
+                onCloseAutoFocus={(e: Event) => {
+                  if (pendingFocusCustomRef.current) {
+                    pendingFocusCustomRef.current = false
+                    e.preventDefault()
+                    customReasonRef.current?.focus()
+                  }
+                }}
+              >
+                <SelectItem value={REASON_NONE}>No reason</SelectItem>
+                {REVOKE_REASON_PRESETS.map((preset) => (
+                  <SelectItem key={preset} value={preset}>
+                    {preset}
+                  </SelectItem>
+                ))}
+                <SelectItem value={REASON_OTHER}>Other…</SelectItem>
+              </SelectContent>
+            </Select>
+            {reasonChoice === REASON_OTHER && (
+              <div className="space-y-1">
+                <Label htmlFor={customReasonId} className="sr-only">
+                  Custom reason
+                </Label>
+                <Input
+                  ref={customReasonRef}
+                  id={customReasonId}
+                  name="reason"
+                  maxLength={500}
+                  aria-describedby={reasonHintId}
+                  placeholder="Describe why this license is being revoked…"
+                  value={customReason}
+                  onChange={(e) => setCustomReason(e.target.value)}
+                />
+              </div>
+            )}
+          </div>
+          {formError && (
+            <p role="alert" className="text-xs text-destructive">
+              {formError}
+            </p>
+          )}
+          <DialogFooter>
+            <Button ref={cancelRef} type="button" variant="outline" disabled={revoke.isPending} onClick={() => setOpen(false)}>
+              Cancel
+            </Button>
+            <Button type="submit" variant="destructive" disabled={revoke.isPending}>
+              {revoke.isPending ? 'Revoking…' : 'Revoke license'}
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
 export function DevicesDialog({ license }: { license: LicenseRow }) {
   const queryClient = useQueryClient()
   const [open, setOpen] = useState(false)
   const [showReleased, setShowReleased] = useState(false)
   const detail = useQuery({
     queryKey: ['licenses', license.id],
-    queryFn: () => api<{ license: LicenseRow; activations: ActivationRow[] }>(`/api/v1/licenses/${license.id}`),
+    queryFn: () =>
+      api<{ license: LicenseRow; activations: ActivationRow[]; events?: LicenseEventRow[] }>(
+        `/api/v1/licenses/${license.id}`,
+      ),
     enabled: open,
   })
 
@@ -1116,6 +1333,11 @@ export function DevicesDialog({ license }: { license: LicenseRow }) {
 
   const row = detail.data?.license ?? license
   const allActivations = detail.data?.activations ?? []
+  const latestRevoked = detail.data?.events?.find((e) => e.type === 'revoked')
+  const revokedReason =
+    typeof latestRevoked?.payload?.reason === 'string' && latestRevoked.payload.reason.trim()
+      ? latestRevoked.payload.reason.trim()
+      : null
   const active = allActivations.filter((a) => !a.releasedAt)
   const released = allActivations.filter((a) => Boolean(a.releasedAt))
   const hasMetadata = row.entitlementType === 'recurring' || Boolean(row.externalUserId)
@@ -1123,7 +1345,7 @@ export function DevicesDialog({ license }: { license: LicenseRow }) {
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger asChild>
-        <Button variant="ghost" size="sm">
+        <Button type="button" variant="ghost" size="sm" aria-label={`Devices for ${license.key}`}>
           Devices
         </Button>
       </DialogTrigger>
@@ -1133,6 +1355,32 @@ export function DevicesDialog({ license }: { license: LicenseRow }) {
             Devices · <code className="inline-block text-sm sm:text-base">{license.key}</code>
           </DialogTitle>
         </DialogHeader>
+        {row.status !== 'active' && (
+          <div
+            className={cn(
+              'flex flex-col gap-1 rounded-md border px-3 py-2.5 text-xs',
+              row.status === 'locked'
+                ? 'border-amber-300/80 bg-amber-50/70 text-amber-950 dark:border-amber-800/70 dark:bg-amber-950/40 dark:text-amber-200'
+                : 'border-destructive/30 bg-destructive/5 text-destructive',
+            )}
+          >
+            <div className="flex flex-wrap items-center gap-2">
+              <LicenseStatusBadge status={row.status} />
+              {latestRevoked && (
+                <span className="text-muted-foreground">on {formatDate(latestRevoked.createdAt)}</span>
+              )}
+            </div>
+            {row.status === 'locked' ? (
+              <p className="text-muted-foreground">
+                {revokedReason
+                  ? `Reason: ${revokedReason}`
+                  : 'Manually revoked — new activations and online checks are permanently rejected.'}
+              </p>
+            ) : (
+              <p className="text-muted-foreground">Revoked by Stripe refund or dispute.</p>
+            )}
+          </div>
+        )}
         {hasMetadata && (
           <dl className="grid grid-cols-1 gap-x-4 gap-y-2 rounded-md border bg-muted/40 p-3 text-xs *:min-w-0 sm:grid-cols-2">
             <div>

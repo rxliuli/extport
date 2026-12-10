@@ -287,6 +287,36 @@ describe('charge.refunded / charge.dispute.created revocation', () => {
     expect(events.filter((e) => e.type === 'revoked')).toHaveLength(1)
   })
 
+  it('transitions a manually locked license to refunded and rejects further revoke calls', async () => {
+    const { db, tenantId, sessionCookie, plan } = await setupStripeTenant()
+    const event = checkoutEvent(plan.id)
+    await deliver(tenantId, event)
+    const [license] = await tenantLicenses(db, tenantId)
+
+    const revokeRes = await request(`/api/v1/licenses/${license!.id}/revoke`, {
+      method: 'POST',
+      headers: { cookie: sessionCookie, 'content-type': 'application/json' },
+      body: JSON.stringify({ reason: 'Key leaked / abuse' }),
+    })
+    expect(revokeRes.status).toBe(200)
+
+    const refundRes = await deliver(tenantId, {
+      type: 'charge.refunded',
+      data: { object: { payment_intent: (event.data.object as { payment_intent: string }).payment_intent } },
+    })
+    expect(((await refundRes.json()) as { status: string }).status).toBe('processed')
+
+    const [after] = await db.select().from(licenses).where(eq(licenses.id, license!.id))
+    expect(after!.status).toBe('refunded')
+
+    // Once refunded by Stripe, tenant revoke cannot overwrite refunded back to locked (409).
+    const revokeAgain = await request(`/api/v1/licenses/${license!.id}/revoke`, {
+      method: 'POST',
+      headers: { cookie: sessionCookie },
+    })
+    expect(revokeAgain.status).toBe(409)
+  })
+
   it('ignores unrelated event types', async () => {
     const { tenantId } = await setupStripeTenant()
     const res = await deliver(tenantId, { type: 'invoice.paid', data: { object: {} } })

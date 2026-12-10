@@ -478,6 +478,67 @@ test.describe('Billing & payment UI E2E', () => {
     await expect(page.getByText('manual@example.com')).toBeVisible()
     await expect(page.getByText('manual', { exact: true })).toBeVisible()
 
+    // Revoke the manually issued license from the extension Licensing tab via the Reason Select dropdown.
+    const manualRow = page.locator('tr', { hasText: 'manual@example.com' })
+    const manualKey = (await manualRow.locator('code').first().textContent())!.trim()
+    await manualRow.getByRole('button', { name: `Revoke license ${manualKey}` }).click()
+    const revokeDialog = page.getByRole('dialog', { name: 'Revoke license?' })
+    await expect(revokeDialog).toBeVisible()
+    // Custom input stays hidden until "Other…" is chosen.
+    await expect(revokeDialog.getByLabel('Custom reason')).toHaveCount(0)
+    await revokeDialog.getByRole('combobox', { name: 'Reason (optional)' }).click()
+    await page.getByRole('option', { name: 'Wrong product exchange' }).click()
+    await revokeDialog.getByRole('button', { name: 'Revoke license' }).click()
+    await expect(revokeDialog).toBeHidden()
+
+    await expect(manualRow.getByText('locked', { exact: true })).toBeVisible()
+    await expect(manualRow.getByText('Wrong product exchange', { exact: true })).toBeVisible()
+    // Revocation is permanent: no Revoke or Restore button remains on the locked row.
+    await expect(manualRow.getByRole('button', { name: /Revoke|Restore/i })).toHaveCount(0)
+
+    // Devices dialog surfaces the locked badge and recorded reason.
+    await manualRow.getByRole('button', { name: `Devices for ${manualKey}` }).click()
+    const devicesDialog = page.getByRole('dialog', { name: new RegExp(`Devices.*${manualKey}`) })
+    await expect(devicesDialog.getByText('locked', { exact: true })).toBeVisible()
+    await expect(devicesDialog.getByText('Reason: Wrong product exchange')).toBeVisible()
+    await devicesDialog.getByRole('button', { name: 'Close' }).click()
+    await expect(devicesDialog).toBeHidden()
+
+    // Locked license is rejected by public /activate.
+    const activateLocked = await page.request.post('/api/v1/licensing/activate', {
+      data: { code: manualKey, extensionId, fingerprint: 'fp-e2e-locked' },
+    })
+    expect(activateLocked.status()).toBe(200)
+    expect(await activateLocked.json()).toMatchObject({ success: false })
+
+    // Buyer portal renders locked status distinctly without exposing the internal reason.
+    await page.goto('/api/v1/portal/dev-login?email=manual%40example.com')
+    await expect(page.getByRole('heading', { name: 'Your purchases', level: 1 })).toBeVisible()
+    await expect(page.getByText('locked', { exact: true })).toBeVisible()
+    await expect(page.getByText('Wrong product exchange')).toHaveCount(0)
+
+    // Global Licenses page shows the locked license with its reason and lets us revoke the Stripe license with "Other…".
+    await page.goto('/licenses')
+    const globalManualRow = page.locator('tr', { hasText: manualKey })
+    await expect(globalManualRow.getByText('locked', { exact: true })).toBeVisible()
+    await expect(globalManualRow.getByText('Wrong product exchange', { exact: true })).toBeVisible()
+    await expect(globalManualRow.getByRole('button', { name: /Revoke|Restore/i })).toHaveCount(0)
+
+    const globalBobRow = page.locator('tr', { hasText: 'bob@example.com' })
+    const bobKey = (await globalBobRow.locator('code').first().textContent())!.trim()
+    await globalBobRow.getByRole('button', { name: `Revoke license ${bobKey}` }).click()
+    const bobRevokeDialog = page.getByRole('dialog', { name: 'Revoke license?' })
+    await bobRevokeDialog.getByRole('combobox', { name: 'Reason (optional)' }).click()
+    await page.getByRole('option', { name: 'Other…' }).click()
+    await bobRevokeDialog.getByLabel('Custom reason').fill('Chargeback prevented offline')
+    await bobRevokeDialog.getByRole('button', { name: 'Revoke license' }).click()
+    await expect(bobRevokeDialog).toBeHidden()
+    await expect(globalBobRow.getByText('locked', { exact: true })).toBeVisible()
+    await expect(globalBobRow.getByText('Chargeback prevented offline', { exact: true })).toBeVisible()
+
+    // Return to extension Licensing tab to verify disable guard.
+    await page.goto(`/extensions/${extensionId}/licensing`)
+
     // Disable licensing: paused UI has no radio switcher and blocks new one-time checkout.
     await page.getByRole('button', { name: 'Disable licensing' }).click()
     await expect(page.getByRole('heading', { name: 'Licensing is off', level: 2 })).toBeVisible()

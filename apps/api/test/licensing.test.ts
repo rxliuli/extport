@@ -1114,3 +1114,181 @@ describe('recurring licensing & server-side entitlement API', () => {
     expect(updated!.geoHint).toBe('San Francisco, US')
   })
 })
+
+describe('manual license revoke', () => {
+  it('revokes an active license with optional reason, blocks activate/check/entitlements/bind, and is idempotent', async () => {
+    const { db, sessionCookie, extension, license } = await setupLicensedProduct()
+    const apiKey = await createApiKey(sessionCookie)
+
+    // Activate a device before revoking so we verify existing seats stay intact for auditability
+    // while online checks and new activations are rejected immediately.
+    const actBefore = (await (
+      await activate({ code: license.key, extensionId: extension.id, fingerprint: 'fp-existing' })
+    ).json()) as WireResult
+    expect(actBefore.success).toBe(true)
+
+    const revokeRes = await request(`/api/v1/licenses/${license.id}/revoke`, {
+      method: 'POST',
+      headers: { cookie: sessionCookie, 'content-type': 'application/json' },
+      body: JSON.stringify({ reason: '  Exchanged for Extension B  ' }),
+    })
+    expect(revokeRes.status).toBe(200)
+    const revokeBody = (await revokeRes.json()) as { license: License }
+    expect(revokeBody.license.status).toBe('locked')
+
+    // Activation row is preserved (not deleted/released).
+    const seats = await db.select().from(activations).where(eq(activations.licenseId, license.id))
+    expect(seats).toHaveLength(1)
+    expect(seats[0]!.releasedAt).toBeNull()
+
+    // Public activate & check reject the locked license immediately.
+    const actAfter = (await (
+      await activate({ code: license.key, extensionId: extension.id, fingerprint: 'fp-new' })
+    ).json()) as WireResult
+    expect(actAfter.success).toBe(false)
+    expect(actAfter.message).toMatch(/no longer active/)
+
+    const checkExisting = (await (
+      await check({ code: license.key, extensionId: extension.id, fingerprint: 'fp-existing' })
+    ).json()) as WireResult
+    expect(checkExisting.data?.isActive).toBe(false)
+
+    // Server-side entitlements & bind also reject the locked license.
+    const entRes = await request(
+      `/api/v1/licensing/entitlements?extensionId=${extension.id}&key=${license.key}`,
+      { headers: { authorization: `Bearer ${apiKey}` } },
+    )
+    expect(entRes.status).toBe(200)
+    expect(await entRes.json()).toMatchObject({ active: false, tier: 'free', licenseId: license.id })
+
+    const bindRes = await request('/api/v1/licensing/bind', {
+      method: 'POST',
+      headers: { authorization: `Bearer ${apiKey}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ extensionId: extension.id, key: license.key, externalUserId: 'usr_locked' }),
+    })
+    expect(bindRes.status).toBe(400)
+
+    // Revoke event is logged once with by: 'tenant' and trimmed reason, and exposed on GET /licenses & GET /licenses/:id.
+    const listRes = await request(`/api/v1/licenses?extension=${extension.id}`, { headers: { cookie: sessionCookie } })
+    expect(listRes.status).toBe(200)
+    const listed = (await listRes.json()) as {
+      licenses: Array<{ id: string; status: string; revokedReason: string | null; revokedAt: string | null }>
+    }
+    const lockedRow = listed.licenses.find((l) => l.id === license.id)!
+    expect(lockedRow.status).toBe('locked')
+    expect(lockedRow.revokedReason).toBe('Exchanged for Extension B')
+    expect(lockedRow.revokedAt).not.toBeNull()
+
+    const detailRes = await request(`/api/v1/licenses/${license.id}`, { headers: { cookie: sessionCookie } })
+    expect(detailRes.status).toBe(200)
+    const detail = (await detailRes.json()) as {
+      license: License
+      events: Array<{ type: string; payload: Record<string, unknown> }>
+    }
+    expect(detail.license.status).toBe('locked')
+    const revokedEvents = detail.events.filter((e) => e.type === 'revoked')
+    expect(revokedEvents).toHaveLength(1)
+    expect(revokedEvents[0]!.payload).toEqual({ by: 'tenant', reason: 'Exchanged for Extension B' })
+
+    // Idempotent on repeat revoke (including via API key with empty body) — no second event written.
+    const again = await request(`/api/v1/licenses/${license.id}/revoke`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${apiKey}` },
+    })
+    expect(again.status).toBe(200)
+    expect(((await again.json()) as { license: License }).license.status).toBe('locked')
+
+    const eventsAfter = await db.select().from(licenseEvents).where(eq(licenseEvents.licenseId, license.id))
+    expect(eventsAfter.filter((e) => e.type === 'revoked')).toHaveLength(1)
+  })
+
+  it('accepts an empty body via API key and leaves revokedReason null when omitted', async () => {
+    const { db, sessionCookie, extension, license } = await setupLicensedProduct()
+    const apiKey = await createApiKey(sessionCookie)
+
+    const revokeRes = await request(`/api/v1/licenses/${license.id}/revoke`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${apiKey}` },
+    })
+    expect(revokeRes.status).toBe(200)
+    expect(((await revokeRes.json()) as { license: License }).license.status).toBe('locked')
+
+    const eventsAfterRevoke = await db.select().from(licenseEvents).where(eq(licenseEvents.licenseId, license.id))
+    const revoked = eventsAfterRevoke.find((e) => e.type === 'revoked')
+    expect(revoked!.payload).toEqual({ by: 'tenant' })
+
+    const listBody = (await (
+      await request(`/api/v1/licenses?extension=${extension.id}`, { headers: { cookie: sessionCookie } })
+    ).json()) as { licenses: Array<{ id: string; revokedReason: string | null; revokedAt: string | null }> }
+    const row = listBody.licenses.find((l) => l.id === license.id)!
+    expect(row.revokedReason).toBeNull()
+    expect(row.revokedAt).not.toBeNull()
+  })
+
+  it('guards refunded licenses, validates input, and enforces tenant scoping & auth', async () => {
+    const a = await setupLicensedProduct()
+    const b = await seedTenantWithUser()
+
+    // Unauthenticated -> 401.
+    expect((await request(`/api/v1/licenses/${a.license.id}/revoke`, { method: 'POST' })).status).toBe(401)
+
+    // Cross-tenant & unknown -> 404.
+    expect(
+      (
+        await request(`/api/v1/licenses/${a.license.id}/revoke`, {
+          method: 'POST',
+          headers: { cookie: b.sessionCookie },
+        })
+      ).status,
+    ).toBe(404)
+    expect(
+      (
+        await request('/api/v1/licenses/lic_missing/revoke', {
+          method: 'POST',
+          headers: { cookie: a.sessionCookie },
+        })
+      ).status,
+    ).toBe(404)
+
+    // Malformed JSON / invalid reason -> 400.
+    expect(
+      (
+        await request(`/api/v1/licenses/${a.license.id}/revoke`, {
+          method: 'POST',
+          headers: { cookie: a.sessionCookie, 'content-type': 'application/json' },
+          body: '{bad json',
+        })
+      ).status,
+    ).toBe(400)
+    expect(
+      (
+        await request(`/api/v1/licenses/${a.license.id}/revoke`, {
+          method: 'POST',
+          headers: { cookie: a.sessionCookie, 'content-type': 'application/json' },
+          body: JSON.stringify({ reason: 'x'.repeat(501) }),
+        })
+      ).status,
+    ).toBe(400)
+    expect(
+      (
+        await request(`/api/v1/licenses/${a.license.id}/revoke`, {
+          method: 'POST',
+          headers: { cookie: a.sessionCookie, 'content-type': 'application/json' },
+          body: JSON.stringify({ reason: 123 }),
+        })
+      ).status,
+    ).toBe(400)
+
+    // Refunded licenses cannot be overwritten with locked (409).
+    await a.db.update(licenses).set({ status: 'refunded' }).where(eq(licenses.id, a.license.id))
+
+    const revokeRefunded = await request(`/api/v1/licenses/${a.license.id}/revoke`, {
+      method: 'POST',
+      headers: { cookie: a.sessionCookie },
+    })
+    expect(revokeRefunded.status).toBe(409)
+
+    const [stillRefunded] = await a.db.select().from(licenses).where(eq(licenses.id, a.license.id))
+    expect(stillRefunded!.status).toBe('refunded')
+  })
+})

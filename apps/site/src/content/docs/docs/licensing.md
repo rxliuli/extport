@@ -142,9 +142,11 @@ If you do have a backend, you can create Checkout Sessions via `POST /api/v1/lic
 ## 5. Monitor sales, devices, and the buyer portal
 
 - **Extension → Licensing**: open any license's **Devices** dialog to inspect each activated device's **browser & OS**,
-  **region**, **IP address**, and heartbeat timestamps — or click **Release seat** to free a slot immediately.
-- **Global [Licenses](https://dash.extport.dev/licenses)**: 30-day revenue and licenses-sold charts plus cross-extension
-  search.
+  **region**, **IP address**, and heartbeat timestamps — or click **Release seat** to free a slot immediately. You can
+  also **Revoke** an active license (with an optional internal reason) to permanently lock it without refunding in
+  Stripe.
+- **Global [Licenses](https://dash.extport.dev/licenses)**: 30-day revenue and licenses-sold charts, cross-extension
+  search, device inspection, and manual revoke actions.
 - **Self-serve Buyer Portal**: buyers can sign in at [portal.extport.dev/portal](https://portal.extport.dev/portal)
   with their purchase email (passwordless magic link) to copy their activation codes and view active devices
   (browser/OS and region; IP addresses are hidden). Set an optional help link in
@@ -154,6 +156,11 @@ If you do have a backend, you can create Checkout Sessions via `POST /api/v1/lic
 
 - **Refunds & disputes revoke automatically.** `charge.refunded` and `charge.dispute.created` flip a license to
   `refunded`; activated devices lose the entitlement on their next online check.
+- **Manual revocation.** Need to swap a buyer's product without eating Stripe fees, clean up a manual key, or lock a
+  leaked code? Click **Revoke** in the dashboard (or call `POST /api/v1/licenses/:id/revoke` with an optional
+  `{ "reason": "…" }`) to permanently set status to `locked` without touching Stripe. New activations are blocked
+  immediately and activated devices lose access on their next online check; issue a new manual license if you ever need
+  to re-grant access.
 - **Seats decay lazily.** A device idle for 30 days frees its seat automatically the moment another device needs one —
   reinstalls never wedge a license permanently. You can also release a seat immediately from the license's Devices
   dialog.

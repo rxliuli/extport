@@ -113,7 +113,7 @@ extport cleanly separates two distinct billing & fulfillment models:
   - Fulfilled by `checkout.session.completed` (`mode: 'payment'`) into `licenses`, generating an activation code (`XXXX-XXXX-XXXX-XXXX`) and emailing it to the buyer.
   - Verified by end-user extension devices via `POST /api/v1/licensing/activate` and `POST /api/v1/licensing/check` (`@extport/sdk`), with seat limits (`maxActivations`) and lazy 30-day seat decay.
   - Managed Checkout: `POST /api/v1/licensing/checkout` creates a one-time Stripe Checkout Session (`mode: 'payment'`) for a `perpetual` plan.
-  - Revoked only on `charge.refunded` / `charge.dispute.created`.
+  - Revoked automatically on `charge.refunded` / `charge.dispute.created` (`status: 'refunded'`), or permanently locked by the tenant via `POST /api/v1/licenses/:id/revoke` (`status: 'locked'`).
   - Shown in the Buyer Portal (`portal.extport.dev`) and the dashboard's **Licenses** table.
 - **Subscriptions (`subscriptions` + `subscription_events`) — account-based `recurring` billing**:
   - Fulfilled by `checkout.session.completed` (`mode: 'subscription'`) into `subscriptions` (`esub_…`) — **no activation key is generated and no activation-code email is sent**.
@@ -163,7 +163,7 @@ one cheap migration with zero data concerns.
 | `plans` (né `products`)                        | + `tier` (text). One row per (extension, tier). Plans have **no name**: the extension (ext_… id) is their identity (0019 dropped the short-lived `plans.name`). Renamed products → plans (2026-07-28): "product" collides with Stripe/Paddle's Product and Edge's Partner Center Product ID, while the SDK (`plans`, `usePlan`), the buyer UI ("Current Plan"), and license-kit (`planTier`) already speak _plan_. − `stripeMetadataKey`: the metadata key is fixed (`extport_plan`), its value is the plan id. |
 | `licenses`                                     | + `maxActivations` snapshot at issuance (plan edits must not retroactively change sold licenses). − `balance`. Unique index on `sourceRef` (webhook idempotency + refund lookup). Status: `active / locked / refunded`.                                                                                                                                                                                                                                                                                         |
 | `activations`                                  | Unique index on (`licenseId`, `deviceFingerprint`); re-activation of a known fingerprint reuses the row (clears `releasedAt`). A seat is an activation with `releasedAt IS NULL`.                                                                                                                                                                                                                                                                                                                               |
-| `license_events`                               | Enum becomes `issued / activated / seat_released / revoked / reset`. Heartbeats are not events.                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| `license_events`                               | Enum becomes `issued / activated / seat_released / revoked / reset` (plus subscription lifecycle events). Heartbeats are not events.                                                                                                                                                                                                                                                                                                                                                                        |
 | `tenant_signing_keys`                          | Dropped.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | `payment_credentials` (new, slice B)           | (tenantId, provider `'stripe'`, encrypted webhook secret, keyVersion) — same envelope encryption as store credentials. One Stripe account per tenant.                                                                                                                                                                                                                                                                                                                                                           |
 | `magic_links`, `buyer_sessions` (new, slice C) | Buyer identity is just an email (licenses already carry `buyerEmail`; no profile table until something needs one); magic links are the only buyer auth.                                                                                                                                                                                                                                                                                                                                                         |
@@ -180,10 +180,22 @@ decays — expected behavior, not a bug.
 
 ## Revocation and staleness
 
-Revocation has exactly one trigger: a `charge.refunded` /
-`charge.dispute.created` webhook flips the license to `refunded` (event:
-`revoked`). It propagates on the device's next successful `check`, which
-clears the cached local state.
+A license leaves `active` permanently through two paths:
+
+- **Automatic (Stripe refund / dispute):** a `charge.refunded` or
+  `charge.dispute.created` webhook flips the license to `refunded` (event:
+  `revoked`, payload `{ reason: eventType, sourceRef }`).
+- **Manual (tenant revoke):** `POST /api/v1/licenses/:id/revoke`
+  (dashboard or API key, optional `{ reason }`) permanently flips an `active`
+  license to `locked` (event: `revoked`, payload `{ by: 'tenant', reason? }`)
+  without issuing a Stripe refund — for wrong-product exchanges, manual
+  issuance cleanup, or leaked keys. Existing activation rows stay intact for
+  auditability; if access needs to be re-granted, issue a new manual license.
+
+Both `refunded` and `locked` are terminal states immediately rejected by
+`activate`, `check`, `entitlements`, and `bind`. Revocation propagates to
+already-activated devices on their next successful `check`, which clears the
+cached local state.
 
 The client **never self-degrades a perpetual entitlement on staleness**.
 A legitimate buyer offline for six months keeps their features; a refunded
