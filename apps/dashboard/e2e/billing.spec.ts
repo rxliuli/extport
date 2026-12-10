@@ -491,8 +491,15 @@ test.describe('Billing & payment UI E2E', () => {
     await revokeDialog.getByRole('button', { name: 'Revoke license' }).click()
     await expect(revokeDialog).toBeHidden()
 
-    await expect(manualRow.getByText('locked', { exact: true })).toBeVisible()
-    await expect(manualRow.getByText('Wrong product exchange', { exact: true })).toBeVisible()
+    // The status is plain text; the revoke reason lives in a tooltip that
+    // opens on hover or tap (click), not inline in the row.
+    const lockedStatus = manualRow.getByRole('button', { name: 'locked', exact: true })
+    await expect(lockedStatus).toBeVisible()
+    await expect(manualRow.getByText('Wrong product exchange', { exact: true })).toHaveCount(0)
+    await lockedStatus.click()
+    await expect(page.getByRole('tooltip')).toHaveText('Wrong product exchange')
+    await page.keyboard.press('Escape')
+    await expect(page.getByRole('tooltip')).toHaveCount(0)
     // Revocation is permanent: no Revoke or Restore button remains on the locked row.
     await expect(manualRow.getByRole('button', { name: /Revoke|Restore/i })).toHaveCount(0)
 
@@ -520,8 +527,11 @@ test.describe('Billing & payment UI E2E', () => {
     // Global Licenses page shows the locked license with its reason and lets us revoke the Stripe license with "Other…".
     await page.goto('/licenses')
     const globalManualRow = page.locator('tr', { hasText: manualKey })
-    await expect(globalManualRow.getByText('locked', { exact: true })).toBeVisible()
-    await expect(globalManualRow.getByText('Wrong product exchange', { exact: true })).toBeVisible()
+    const globalLockedStatus = globalManualRow.getByRole('button', { name: 'locked', exact: true })
+    await expect(globalLockedStatus).toBeVisible()
+    await globalLockedStatus.click()
+    await expect(page.getByRole('tooltip')).toHaveText('Wrong product exchange')
+    await page.keyboard.press('Escape')
     await expect(globalManualRow.getByRole('button', { name: /Revoke|Restore/i })).toHaveCount(0)
 
     const globalBobRow = page.locator('tr', { hasText: 'bob@example.com' })
@@ -533,8 +543,11 @@ test.describe('Billing & payment UI E2E', () => {
     await bobRevokeDialog.getByLabel('Custom reason').fill('Chargeback prevented offline')
     await bobRevokeDialog.getByRole('button', { name: 'Revoke license' }).click()
     await expect(bobRevokeDialog).toBeHidden()
-    await expect(globalBobRow.getByText('locked', { exact: true })).toBeVisible()
-    await expect(globalBobRow.getByText('Chargeback prevented offline', { exact: true })).toBeVisible()
+    const globalBobLocked = globalBobRow.getByRole('button', { name: 'locked', exact: true })
+    await expect(globalBobLocked).toBeVisible()
+    await globalBobLocked.click()
+    await expect(page.getByRole('tooltip')).toHaveText('Chargeback prevented offline')
+    await page.keyboard.press('Escape')
 
     // Return to extension Licensing tab to verify disable guard.
     await page.goto(`/extensions/${extensionId}/licensing`)
