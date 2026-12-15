@@ -23,6 +23,7 @@ export default defineConfig({
       title: 'extport',
       description: 'Publish a browser extension to every store, from one push.',
       favicon: '/favicon.png',
+      routeMiddleware: './src/routeData.ts',
       // Default social-card image for every docs page (Starlight already
       // emits per-page og:title/description/canonical on its own).
       head: [

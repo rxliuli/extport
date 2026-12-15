@@ -1,6 +1,6 @@
 ---
-title: Chrome
-description: Chrome Web Store credentials and store item id.
+title: Chrome Web Store Publish API & credentials
+description: Set up Google Cloud service account credentials and your Chrome Web Store item ID to automate browser extension publishing via the Chrome Web Store Publish API.
 ---
 
 extport publishes to the Chrome Web Store using a Google Cloud **service account** and the [Chrome Web Store Publish API](https://developer.chrome.com/docs/webstore/api_index/) —

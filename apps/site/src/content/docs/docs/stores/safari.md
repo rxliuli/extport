@@ -1,6 +1,6 @@
 ---
-title: Safari
-description: App Store Connect credentials, the Admin-role requirement, and how Safari's push differs from every other store.
+title: Safari & App Store Connect publishing
+description: Configure App Store Connect API credentials (Admin role required), Xcode cloud code signing, and Safari Web Extension publishing with extport.
 ---
 
 Safari is the odd one out: there's no zip upload through extport at all. The build itself is compiled, code-signed,

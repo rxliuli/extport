@@ -802,11 +802,20 @@ describe('GET /v1/licenses/overview', () => {
 })
 
 describe('host-based surface isolation', () => {
-  it('api.extport.dev serves only /api', async () => {
+  it('api.extport.dev serves only /api and /robots.txt, and marks responses noindex', async () => {
     const api = await request('https://api.extport.dev/api/healthz')
     expect(api.status).toBe(200)
+    expect(api.headers.get('x-robots-tag')).toBe('noindex, nofollow')
+
+    const robots = await request('https://api.extport.dev/robots.txt')
+    expect(robots.status).toBe(200)
+    expect(robots.headers.get('content-type')).toContain('text/plain')
+    expect(robots.headers.get('x-robots-tag')).toBe('noindex, nofollow')
+    expect(await robots.text()).toBe('User-agent: *\nDisallow: /\n')
+
     const spa = await request('https://api.extport.dev/login')
     expect(spa.status).toBe(404)
+    expect(spa.headers.get('x-robots-tag')).toBe('noindex, nofollow')
   })
 
   it('portal.extport.dev serves only the portal surface', async () => {

@@ -1,6 +1,6 @@
 ---
-title: Edge
-description: Edge Add-ons (Partner Center) credentials, product id, and crx id.
+title: Microsoft Edge Add-ons publishing & credentials
+description: Set up Microsoft Partner Center Submission API credentials, Product ID, CRX ID, and 72-day key rotation for automated Edge extension publishing.
 ---
 
 extport publishes to Edge Add-ons using [Partner Center's Submission API](https://learn.microsoft.com/en-us/microsoft-edge/extensions-chromium/publish/api/using-addons-api).

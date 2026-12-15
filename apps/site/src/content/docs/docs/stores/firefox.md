@@ -1,6 +1,6 @@
 ---
-title: Firefox
-description: Firefox Add-ons (AMO) credentials and add-on id.
+title: Firefox Add-ons (AMO) publishing & credentials
+description: Configure Mozilla AMO JWT API credentials, add-on slug, and source zip uploads to publish Firefox extensions automatically with extport.
 ---
 
 extport publishes to Firefox Add-ons (AMO) using its [JWT-based Add-on API](https://addons-server.readthedocs.io/en/latest/topics/api/auth.html) —

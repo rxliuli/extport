@@ -21,10 +21,17 @@ const app = new Hono<AppEnv>()
 // asset layer served the dashboard SPA on any host, e.g. api.extport.dev/login).
 // Unknown hosts (localhost dev, *.workers.dev, tests) behave like dash: fully open.
 const PORTAL_PATHS = [/^\/portal/, /^\/purchase/, /^\/assets\//, /^\/favicon/, /^\/api\/v1\/portal\//]
+const API_ROBOTS_TXT = 'User-agent: *\nDisallow: /\n'
 app.use('*', async (c, next) => {
   const url = new URL(c.req.url)
-  if (url.hostname === 'api.extport.dev' && !url.pathname.startsWith('/api')) {
-    return c.json({ error: 'not found' }, 404)
+  if (url.hostname === 'api.extport.dev') {
+    c.header('X-Robots-Tag', 'noindex, nofollow')
+    if (url.pathname === '/robots.txt') {
+      return c.text(API_ROBOTS_TXT, 200, { 'Cache-Control': 'public, max-age=86400' })
+    }
+    if (!url.pathname.startsWith('/api')) {
+      return c.json({ error: 'not found' }, 404)
+    }
   }
   if (url.hostname === 'portal.extport.dev' && !PORTAL_PATHS.some((re) => re.test(url.pathname))) {
     // API paths outside the portal surface are hidden; everything else is a

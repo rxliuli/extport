@@ -16,6 +16,13 @@ import { fileURLToPath } from 'node:url'
  * own `config:setup` hooks generate the markdown, and before the content
  * collection is rendered.
  */
+const OVERVIEW_DESCRIPTIONS = {
+  'docs/sdk':
+    'TypeScript SDK (@extport/sdk) for browser extension licensing, subscriptions, daily anonymous analytics pings, and store review prompts across Chrome, Firefox, Edge, and Safari.',
+  'docs/wxt':
+    'WXT module (@extport/wxt) to integrate extport publishing, Safari Xcode builds, and cross-store analytics into your WXT browser extension project.',
+}
+
 export function stripDuplicateReadmeH1() {
   return {
     name: 'strip-duplicate-readme-h1',
@@ -32,14 +39,20 @@ export function stripDuplicateReadmeH1() {
 
           const frontmatterMatch = src.match(/^---\n([\s\S]*?)\n---\n([\s\S]*)$/)
           if (!frontmatterMatch) continue
-          const [, frontmatter, body] = frontmatterMatch
+          const [, rawFrontmatter, body] = frontmatterMatch
+
+          let frontmatter = rawFrontmatter
+          const desc = OVERVIEW_DESCRIPTIONS[output]
+          if (desc && !/^description:/m.test(frontmatter)) {
+            frontmatter = `${frontmatter}\ndescription: ${JSON.stringify(desc)}`
+          }
 
           const h1 = `# ${title}`
           // Only strip if the body's very first line is the same H1.
           const stripped = body.replace(new RegExp(`^\\s*${escapeRegExp(h1)}\\s*\\n+`), '')
-          if (stripped !== body) {
+          if (stripped !== body || frontmatter !== rawFrontmatter) {
             writeFileSync(file, `---\n${frontmatter}\n---\n\n${stripped}`)
-            console.log(`[strip-duplicate-readme-h1] stripped duplicate H1 -> ${file}`)
+            console.log(`[strip-duplicate-readme-h1] updated overview frontmatter/H1 -> ${file}`)
           }
         }
       },
