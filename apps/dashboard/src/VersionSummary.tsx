@@ -47,7 +47,8 @@ export function VersionSummary({ lifecycle, overdue = false }: { lifecycle: Targ
         <Dot tone="bad" />
         {live && <span className="font-mono text-foreground">{live}</span>}
         <span>
-          · <span className="font-mono">{lifecycle.rejectedVersion}</span> rejected
+          {live ? '· ' : null}
+          <span className="font-mono">{lifecycle.rejectedVersion}</span> rejected
         </span>
       </span>
     )

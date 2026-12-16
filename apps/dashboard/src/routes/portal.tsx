@@ -636,12 +636,18 @@ function SubscriptionItemRow({ subscription }: { subscription: PortalSubscriptio
       end && subscription.currentPeriodEnd && new Date(subscription.currentPeriodEnd).getTime() <= Date.now()
         ? `Ended ${end}`
         : 'Expired'
-  } else if (subscription.status === 'canceled' || subscription.cancelAtPeriodEnd) {
+  } else if (subscription.status === 'past_due') {
+    periodNote = end ? `Payment past due (${end})` : 'Payment past due'
+  } else if (subscription.status === 'canceled') {
+    if (end && subscription.currentPeriodEnd) {
+      periodNote = new Date(subscription.currentPeriodEnd).getTime() <= Date.now() ? `Ended ${end}` : `Ends ${end}`
+    } else {
+      periodNote = 'Canceled'
+    }
+  } else if (subscription.cancelAtPeriodEnd) {
     periodNote = end ? `Ends ${end}` : 'Cancels at period end'
   } else if (subscription.status === 'trialing') {
     periodNote = end ? `Trial ends ${end}` : 'Trialing'
-  } else if (subscription.status === 'past_due') {
-    periodNote = end ? `Payment past due (${end})` : 'Payment past due'
   } else if (end) {
     periodNote = `Renews ${end}`
   }
@@ -703,7 +709,8 @@ function SubscriptionItemRow({ subscription }: { subscription: PortalSubscriptio
                 subscription.status === 'expired' || subscription.status === 'past_due' ? 'destructive' : 'outline'
               }
             >
-              {subscription.cancelAtPeriodEnd && subscription.status === 'active'
+              {subscription.cancelAtPeriodEnd &&
+              (subscription.status === 'active' || subscription.status === 'trialing')
                 ? 'canceling'
                 : subscription.status.replace('_', ' ')}
             </Badge>
@@ -815,11 +822,15 @@ function subscriptionPeriodNote(license: PortalLicense): string | null {
     if (!end || !license.currentPeriodEnd) return 'Expired'
     return new Date(license.currentPeriodEnd).getTime() <= Date.now() ? `Ended ${end}` : `Expired`
   }
-  if (license.subscriptionStatus === 'canceled' || license.cancelAtPeriodEnd) {
+  if (license.subscriptionStatus === 'past_due') return end ? `Payment past due (${end})` : 'Payment past due'
+  if (license.subscriptionStatus === 'canceled') {
+    if (!end || !license.currentPeriodEnd) return 'Canceled'
+    return new Date(license.currentPeriodEnd).getTime() <= Date.now() ? `Ended ${end}` : `Ends ${end}`
+  }
+  if (license.cancelAtPeriodEnd) {
     return end ? `Ends ${end}` : 'Cancels at period end'
   }
   if (license.subscriptionStatus === 'trialing') return end ? `Trial ends ${end}` : 'Trialing'
-  if (license.subscriptionStatus === 'past_due') return end ? `Payment past due (${end})` : 'Payment past due'
   return end ? `Renews ${end}` : null
 }
 
@@ -828,7 +839,7 @@ function LicenseRow({ license }: { license: PortalLicense }) {
   const active = license.devices.filter((d) => !d.releasedAt)
   const entitled = isPortalLicenseEntitled(license)
   const inactive = !entitled
-  const usage = `${active.length} of ${license.maxActivations} devices in use`
+  const usage = `${active.length} of ${license.maxActivations} ${license.maxActivations === 1 ? 'device' : 'devices'} in use`
   const periodNote = subscriptionPeriodNote(license)
   const showManageBilling =
     license.entitlementType === 'recurring' && (license.canManageBilling ?? isSafeHttpUrl(license.billingPortalUrl))
@@ -875,7 +886,8 @@ function LicenseRow({ license }: { license: PortalLicense }) {
                       : 'outline'
                   }
                 >
-                  {license.cancelAtPeriodEnd && license.subscriptionStatus === 'active'
+                  {license.cancelAtPeriodEnd &&
+                  (license.subscriptionStatus === 'active' || license.subscriptionStatus === 'trialing')
                     ? 'canceling'
                     : (license.subscriptionStatus?.replace('_', ' ') ?? 'subscription')}
                 </Badge>

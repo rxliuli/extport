@@ -63,6 +63,7 @@ export async function sendLicenseEmail(env: Env, email: LicenseEmail): Promise<v
         : `Your current billing period runs through ${periodDate}.`
       : null
 
+  const deviceWord = email.maxActivations === 1 ? 'device' : 'devices'
   const text = [
     isRecurring
       ? `Thanks for subscribing to ${email.productName} (${email.tier})!`
@@ -73,7 +74,7 @@ export async function sendLicenseEmail(env: Env, email: LicenseEmail): Promise<v
     `    ${email.key}`,
     '',
     `Open the extension's settings and enter this code to activate. The`,
-    `license covers up to ${email.maxActivations} devices.`,
+    `license covers up to ${email.maxActivations} ${deviceWord}.`,
     ...(periodLine ? ['', periodLine] : []),
     '',
     `Keep this email — the code is your proof of purchase. You can also find`,
@@ -87,7 +88,7 @@ export async function sendLicenseEmail(env: Env, email: LicenseEmail): Promise<v
       : `<p>Thanks for purchasing <strong>${escapeHtml(email.productName)}</strong> (${escapeHtml(email.tier)})!</p>`,
     `<p>Your activation code:</p>`,
     `<p style="font:20px/1.6 ui-monospace,monospace;letter-spacing:1px"><strong>${escapeHtml(email.key)}</strong></p>`,
-    `<p>Open the extension's settings and enter this code to activate. The license covers up to ${email.maxActivations} devices.</p>`,
+    `<p>Open the extension's settings and enter this code to activate. The license covers up to ${email.maxActivations} ${deviceWord}.</p>`,
     ...(periodLine ? [`<p>${escapeHtml(periodLine)}</p>`] : []),
     `<p>Keep this email — the code is your proof of purchase. You can also find all your codes at <a href="${PORTAL_URL}">${PORTAL_URL.replace('https://', '')}</a>.</p>`,
     ...(isRecurring && billingPortalUrl

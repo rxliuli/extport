@@ -461,7 +461,8 @@ export function VersionMatrixSection({ extensionId }: { extensionId: string }) {
       label: storeName(store, platform),
     }))
   })
-  const versionNumbers = [...new Set(versions.map((v) => v.version))].sort((a, b) => compareVersions(b, a))
+  const configuredVersions = versions.filter((v) => configuredStores.has(v.store))
+  const versionNumbers = [...new Set(configuredVersions.map((v) => v.version))].sort((a, b) => compareVersions(b, a))
   const visibleVersions = showAllVersions ? versionNumbers : versionNumbers.slice(0, RECENT_VERSION_COUNT)
 
   // The endpoint returns newest-first; keep the first (freshest) row per cell.

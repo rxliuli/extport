@@ -156,7 +156,7 @@ function ExtensionsPage() {
         description={
           !isPending && (
             <>
-              {counts.all} extensions
+              {counts.all} extension{counts.all === 1 ? '' : 's'}
               {counts.action > 0 && ` · ${counts.action} need${counts.action === 1 ? 's' : ''} your action`}
             </>
           )
@@ -407,7 +407,7 @@ function GroupedErrorRow({ group }: { group: ActionGroup }) {
         <div className="flex flex-wrap items-baseline gap-x-2">
           <span className="font-semibold">{STORE_LABEL[group.store]}</span>
           <span className={`text-xs font-semibold ${ACTION_LABEL_TONE.error}`}>
-            Publishing failed · {affected.length} extensions
+            Publishing failed · {affected.length} extension{affected.length === 1 ? '' : 's'}
           </span>
         </div>
         <p className="text-sm leading-relaxed text-muted-foreground">{group.summary}</p>

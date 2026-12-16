@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { localDateToUtcIso } from '../src/routes/settings'
 import { formatElapsed, summarizeStoreError } from '../src/status'
 
 describe('summarizeStoreError', () => {
@@ -52,5 +53,13 @@ describe('formatElapsed', () => {
     ['2026-11-10T17:42:08Z', '6 days'],
   ])('%s → %s', (since, expected) => {
     expect(formatElapsed(since, now)).toBe(expected)
+  })
+})
+
+describe('localDateToUtcIso', () => {
+  it('preserves the local calendar date as UTC midnight regardless of timezone offset', () => {
+    const localDate = new Date(2027, 1, 26, 0, 0, 0, 0)
+    expect(localDateToUtcIso(localDate)).toBe('2027-02-26T00:00:00.000Z')
+    expect(localDateToUtcIso(localDate).slice(0, 10)).toBe('2027-02-26')
   })
 })

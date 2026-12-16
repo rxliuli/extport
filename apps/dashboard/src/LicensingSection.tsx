@@ -194,7 +194,9 @@ export function LicenseStatusCell({ license }: { license: LicenseRow }) {
     if (periodEnd) hint = `due ${periodEnd}`
   } else if (sub === 'canceled') {
     variant = 'outline'
-    if (periodEnd) hint = `ends ${periodEnd}`
+    if (periodEnd && license.currentPeriodEnd) {
+      hint = new Date(license.currentPeriodEnd).getTime() <= Date.now() ? `ended ${periodEnd}` : `ends ${periodEnd}`
+    }
   } else if (license.cancelAtPeriodEnd) {
     variant = 'outline'
     label = 'canceling'
@@ -870,7 +872,9 @@ export function SubscriptionStatusCell({ sub }: { sub: SubscriptionRow }) {
     if (periodEnd) hint = `due ${periodEnd}`
   } else if (sub.status === 'canceled') {
     variant = 'outline'
-    if (periodEnd) hint = `ends ${periodEnd}`
+    if (periodEnd && sub.currentPeriodEnd) {
+      hint = new Date(sub.currentPeriodEnd).getTime() <= Date.now() ? `ended ${periodEnd}` : `ends ${periodEnd}`
+    }
   } else if (sub.cancelAtPeriodEnd) {
     variant = 'outline'
     label = 'canceling'
@@ -1419,13 +1423,16 @@ export function DevicesDialog({ license }: { license: LicenseRow }) {
           <div className="space-y-3">
             {active.length === 0 ? (
               <p className="text-sm text-muted-foreground">
-                No active devices — all {license.maxActivations} seats free.
+                {license.maxActivations === 1
+                  ? 'No active devices — seat is free.'
+                  : `No active devices — all ${license.maxActivations} seats free.`}
               </p>
             ) : (
               <div className="space-y-2">
                 <p className="text-sm text-muted-foreground">
-                  {active.length} of {license.maxActivations} seats in use. Idle seats free themselves after 30 days;
-                  releasing one here is the manual escape hatch for a buyer who asks.
+                  {active.length} of {license.maxActivations} {license.maxActivations === 1 ? 'seat' : 'seats'} in use.
+                  Idle seats free themselves after 30 days; releasing one here is the manual escape hatch for a buyer
+                  who asks.
                 </p>
                 <ul className="space-y-2">
                   {active.map((device) => (

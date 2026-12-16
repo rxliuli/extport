@@ -140,6 +140,14 @@ function describe(
       detail: `Renew the “${target.credentialLabel}” credential in Settings.`,
     }
   }
+  if (!l.liveVersion) {
+    return {
+      tone: 'off',
+      pill: 'Nothing published',
+      lines,
+      detail: 'No version has gone through this store yet.',
+    }
+  }
   return { tone: 'ok', pill: 'Up to date', lines, detail: null }
 }
 

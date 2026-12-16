@@ -179,6 +179,11 @@ function defaultEdgeExpiry(): Date {
   return d
 }
 
+/** Serialize a local calendar date as UTC midnight so UTC+ timezones don't shift it to the previous day. */
+export function localDateToUtcIso(date: Date): string {
+  return new Date(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate())).toISOString()
+}
+
 const STORE_OPTION_LABEL: Record<CredentialRow['store'], string> = {
   chrome: 'Chrome Web Store',
   firefox: 'Firefox AMO',
@@ -281,7 +286,7 @@ function CredentialsSection() {
         body: JSON.stringify({
           store,
           label: label || undefined,
-          expiresAt: expiresAt ? expiresAt.toISOString() : undefined,
+          expiresAt: expiresAt ? localDateToUtcIso(expiresAt) : undefined,
           credentials: fields,
         }),
       }),
@@ -329,7 +334,7 @@ function CredentialsSection() {
     }) =>
       api(`/api/v1/credentials/${id}`, {
         method: 'PATCH',
-        body: JSON.stringify({ credentials, expiresAt: expiresAt ? expiresAt.toISOString() : undefined }),
+        body: JSON.stringify({ credentials, expiresAt: expiresAt ? localDateToUtcIso(expiresAt) : undefined }),
       }),
     onSuccess: () => {
       setRotatingId(null)

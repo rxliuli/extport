@@ -7,7 +7,7 @@ import { formatDate } from '@/status'
 import { useQuery } from '@tanstack/react-query'
 import { createFileRoute, Link } from '@tanstack/react-router'
 import { Check, CheckCircle2, Copy, CreditCard } from 'lucide-react'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 
 // Payment Links redirect here with ?session_id={CHECKOUT_SESSION_ID}.
 // The redirect always beats the webhook, so this page polls until the
@@ -43,7 +43,7 @@ export const Route = createFileRoute('/purchase/success')({
 
 function PurchaseSuccessPage() {
   const { session_id: sessionId } = Route.useSearch()
-  const [startedAt] = useState(() => Date.now())
+  const [timedOut, setTimedOut] = useState(false)
 
   const lookup = useQuery({
     queryKey: ['portal-purchase', sessionId],
@@ -58,10 +58,18 @@ function PurchaseSuccessPage() {
         throw err
       }
     },
-    refetchInterval: (query) => (query.state.data?.state === 'pending' ? POLL_MS : false),
+    refetchInterval: (query) => (!timedOut && query.state.data?.state === 'pending' ? POLL_MS : false),
   })
 
-  const timedOut = lookup.data?.state === 'pending' && Date.now() - startedAt > GIVE_UP_MS
+  useEffect(() => {
+    setTimedOut(false)
+  }, [sessionId])
+
+  useEffect(() => {
+    if (lookup.data?.state !== 'pending' || timedOut) return
+    const id = window.setTimeout(() => setTimedOut(true), GIVE_UP_MS)
+    return () => window.clearTimeout(id)
+  }, [lookup.data?.state, timedOut])
 
   return (
     <PortalShell>
@@ -88,6 +96,22 @@ function PurchaseSuccessPage() {
                 </Link>{' '}
                 with that address to see it any time.
               </CardDescription>
+            </CardHeader>
+          ) : lookup.isError ? (
+            <CardHeader className="space-y-3">
+              <CardTitle className="text-2xl tracking-tight">Couldn't load your purchase</CardTitle>
+              <CardDescription>
+                We hit a temporary error checking your order. Your payment wasn't affected — try again or open{' '}
+                <Link to="/portal" className="underline">
+                  your purchases
+                </Link>{' '}
+                to see your access.
+              </CardDescription>
+              <div>
+                <Button variant="outline" size="sm" onClick={() => void lookup.refetch()}>
+                  Try again
+                </Button>
+              </div>
             </CardHeader>
           ) : timedOut ? (
             <CardHeader>
@@ -187,7 +211,7 @@ function ReadyCard({ purchase }: { purchase: Purchase }) {
         </div>
         <p className="text-sm text-muted-foreground">
           Open the extension's settings and enter this code to activate — it covers up to {purchase.maxActivations}{' '}
-          devices.
+          {purchase.maxActivations === 1 ? 'device' : 'devices'}.
           {isRecurring && periodEnd
             ? purchase.subscriptionStatus === 'trialing'
               ? ` Your trial runs through ${periodEnd}.`
