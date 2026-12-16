@@ -12,8 +12,8 @@ export function ageDays(since: string | null, now: number = Date.now()): number 
   return Math.floor((now - new Date(since).getTime()) / 86_400_000)
 }
 
-export function relativeTime(iso: string): string {
-  const ms = Date.now() - new Date(iso).getTime()
+export function relativeTime(iso: string, now: number = Date.now()): string {
+  const ms = now - new Date(iso).getTime()
   const minutes = Math.floor(ms / 60_000)
   if (minutes < 1) return 'just now'
   if (minutes < 60) return `${minutes}m ago`

@@ -29,7 +29,7 @@ import { parseListingUrl } from '@/lib/store-listing-url'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { TapTooltip } from '@/components/TapTooltip'
 import { credentialsQuery, extensionQuery, POLL_MS, targetsQuery, timelineQuery } from '@/queries'
-import { ageDays, formatDate, relativeTime, summarizeStoreError } from '@/status'
+import { formatDate, formatElapsed, relativeTime, summarizeStoreError } from '@/status'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { createFileRoute, Link, Outlet, useNavigate } from '@tanstack/react-router'
 import {
@@ -362,14 +362,15 @@ function compareVersions(a: string, b: string): number {
   return 0
 }
 
-function cellTitle(row: DeploymentVersion, isCurrentLive: boolean): string {
-  const days = ageDays(row.submittedAt)
+export function cellTitle(row: DeploymentVersion, isCurrentLive: boolean, now: number = Date.now()): string {
   const parts: string[] = []
   if (row.status === 'online') parts.push(isCurrentLive ? 'live now' : 'was live')
-  else if (row.status === 'in_review' && days !== null) parts.push(`in review for ${days}d`)
+  else if (row.status === 'in_review' && row.submittedAt) {
+    parts.push(`in review for ${formatElapsed(row.submittedAt, now)}`)
+  }
   else parts.push(CELL[row.status].label)
   if (row.statusDetail) parts.push(row.statusDetail)
-  parts.push(`updated ${relativeTime(row.updatedAt)}`)
+  parts.push(`updated ${relativeTime(row.updatedAt, now)}`)
   return parts.join(' · ')
 }
 
