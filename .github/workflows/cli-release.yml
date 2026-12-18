@@ -83,11 +83,11 @@ jobs:
         run: |
           set -euo pipefail
           # Wait for npm registry CDN to propagate the newly published version
-          for i in $(seq 1 24); do
+          for i in $(seq 1 60); do
             if curl -fsS -o /dev/null "https://registry.npmjs.org/@extport/cli/${EXTPORT_VERSION}"; then
               break
             fi
-            if [ "$i" = "24" ]; then
+            if [ "$i" = "60" ]; then
               echo "Timed out waiting for @extport/cli@${EXTPORT_VERSION} on npm" >&2
               exit 1
             fi
@@ -149,11 +149,11 @@ jobs:
         run: |
           set -euo pipefail
           # Wait for npm registry CDN to propagate the newly published version
-          for i in $(seq 1 24); do
+          for i in $(seq 1 60); do
             if curl -fsS -o /dev/null "https://registry.npmjs.org/@extport/cli/${EXTPORT_VERSION}"; then
               break
             fi
-            if [ "$i" = "24" ]; then
+            if [ "$i" = "60" ]; then
               echo "Timed out waiting for @extport/cli@${EXTPORT_VERSION} on npm" >&2
               exit 1
             fi
@@ -230,7 +230,7 @@ jobs:
           # Wait for npm registry CDN to propagate the newly published version
           $expectedVersion = $env:EXTPORT_VERSION
           $ready = $false
-          for ($i = 1; $i -le 24; $i++) {
+          for ($i = 1; $i -le 60; $i++) {
             try {
               $res = Invoke-WebRequest -Uri "https://registry.npmjs.org/@extport/cli/$expectedVersion" -UseBasicParsing -ErrorAction Stop
               if ($res.StatusCode -eq 200) {

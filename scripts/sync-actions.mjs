@@ -46,7 +46,7 @@ export function verifyActionVersions(rootDir = REPO_ROOT) {
   return expected
 }
 
-async function waitForNpmVersion(version, { attempts = 36, intervalMs = 5000 } = {}) {
+async function waitForNpmVersion(version, { attempts = 60, intervalMs = 5000 } = {}) {
   // Query the abbreviated packument instead of `/@extport/cli/<version>`:
   // probing a version URL before publish can trigger npm CDN 404 negative
   // caching for several minutes, stalling both this sync and installer E2E.
