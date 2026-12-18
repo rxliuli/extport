@@ -62,6 +62,8 @@ jobs:
   sync-actions:
     needs: publish
     uses: ./.github/workflows/actions-sync.yml
+    with:
+      from_cli_release: true
     secrets:
       ACTIONS_SYNC_APP_CLIENT_ID: ${{ secrets.ACTIONS_SYNC_APP_CLIENT_ID }}
       ACTIONS_SYNC_APP_PRIVATE_KEY: ${{ secrets.ACTIONS_SYNC_APP_PRIVATE_KEY }}

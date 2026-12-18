@@ -5,7 +5,8 @@ name: Sync Actions Mirror
 #
 # - When a push bumps packages/cli/package.json alongside actions/, the push
 #   trigger defers to cli-release.yml (which invokes this via workflow_call
-#   after `publish` succeeds) so we never probe npm before publish finishes.
+#   with `from_cli_release: true` after `publish` succeeds) so we never probe
+#   npm before publish finishes.
 # - When a push edits actions/ without bumping @extport/cli (e.g. README or
 #   composite script fixes), the push trigger syncs immediately.
 on:
@@ -15,6 +16,11 @@ on:
       - 'actions/**'
       - 'scripts/sync-actions.mjs'
   workflow_call:
+    inputs:
+      from_cli_release:
+        type: boolean
+        required: false
+        default: false
     secrets:
       ACTIONS_SYNC_APP_CLIENT_ID:
         required: false
@@ -39,25 +45,27 @@ jobs:
         with:
           fetch-depth: 2
 
+      # Inside a workflow_call, github.event_name stays 'push' (the caller's
+      # event), so we gate deferral on `!inputs.from_cli_release` instead.
       - name: Check whether CLI release handles this push
         id: cli-version
-        if: github.event_name == 'push'
+        if: github.event_name == 'push' && !inputs.from_cli_release
         uses: rxliuli/version-check@v1
         with:
           file: packages/cli/package.json
 
       - name: Skip push sync while CLI Release publishes first
-        if: github.event_name == 'push' && steps.cli-version.outputs.changed == 'true'
+        if: github.event_name == 'push' && !inputs.from_cli_release && steps.cli-version.outputs.changed == 'true'
         run: echo "::notice::packages/cli version changed in this push; deferring mirror sync to cli-release.yml after npm publish."
 
       - uses: actions/setup-node@v6
-        if: github.event_name != 'push' || steps.cli-version.outputs.changed != 'true'
+        if: inputs.from_cli_release || github.event_name != 'push' || steps.cli-version.outputs.changed != 'true'
         with:
           node-version: 24
 
       - name: Check mirror credentials
         id: auth
-        if: github.event_name != 'push' || steps.cli-version.outputs.changed != 'true'
+        if: inputs.from_cli_release || github.event_name != 'push' || steps.cli-version.outputs.changed != 'true'
         env:
           APP_CLIENT_ID: ${{ secrets.ACTIONS_SYNC_APP_CLIENT_ID }}
           APP_PRIVATE_KEY: ${{ secrets.ACTIONS_SYNC_APP_PRIVATE_KEY }}
