@@ -1,0 +1,66 @@
+name: Sync Actions Mirror
+
+# Mirrors actions/ from this monorepo into the read-only extport-dev/actions
+# distribution repo and advances its floating v1 tag. Runs whenever actions/
+# changes on main (and scripts/sync-actions.mjs waits for the pinned
+# @extport/cli version to appear on npm first, so bumping packages/cli and
+# actions/ in the same commit never points v1 at an unpublished CLI).
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'actions/**'
+      - 'scripts/sync-actions.mjs'
+  workflow_dispatch: {}
+
+concurrency:
+  group: actions-sync
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+
+      - name: Check mirror credentials
+        id: auth
+        env:
+          APP_CLIENT_ID: ${{ secrets.ACTIONS_SYNC_APP_CLIENT_ID }}
+          APP_PRIVATE_KEY: ${{ secrets.ACTIONS_SYNC_APP_PRIVATE_KEY }}
+          PAT_TOKEN: ${{ secrets.ACTIONS_MIRROR_TOKEN }}
+        run: |
+          if [ -n "$APP_CLIENT_ID" ] && [ -n "$APP_PRIVATE_KEY" ]; then
+            echo "mode=app" >> "$GITHUB_OUTPUT"
+          elif [ -n "$PAT_TOKEN" ]; then
+            echo "mode=pat" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::Neither ACTIONS_SYNC_APP_* nor ACTIONS_MIRROR_TOKEN is configured; skipping automatic mirror to extport-dev/actions."
+            echo "mode=none" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Generate GitHub App token for extport-dev/actions
+        id: app-token
+        if: steps.auth.outputs.mode == 'app'
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ secrets.ACTIONS_SYNC_APP_CLIENT_ID }}
+          private-key: ${{ secrets.ACTIONS_SYNC_APP_PRIVATE_KEY }}
+          owner: extport-dev
+          repositories: actions
+          permission-contents: write
+
+      - name: Mirror actions/ to extport-dev/actions
+        if: steps.auth.outputs.mode != 'none'
+        env:
+          ACTIONS_MIRROR_TOKEN: ${{ steps.auth.outputs.mode == 'app' && steps.app-token.outputs.token || secrets.ACTIONS_MIRROR_TOKEN }}
+          GIT_AUTHOR_NAME: 'github-actions[bot]'
+          GIT_AUTHOR_EMAIL: '41898282+github-actions[bot]@users.noreply.github.com'
+        run: node scripts/sync-actions.mjs
