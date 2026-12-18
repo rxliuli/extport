@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
+import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -8,11 +8,31 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url))
 export const REPO_ROOT = path.resolve(__dirname, '..')
 export const ACTIONS_DIR = path.join(REPO_ROOT, 'actions')
 export const ACTION_FILES = ['push/action.yml', 'safari-build/action.yml']
+export const CLI_VERSION_PLACEHOLDER = '__CLI_VERSION__'
+
+const CLI_VERSION_DEFAULT_RE = /^(  cli-version:\r?\n(?:    .+\r?\n)*?    default:\s*['"]?)([^'"\s]+)(['"]?)/m
 
 /** Extract the `cli-version` input's `default` value from an action.yml file. */
 export function parseActionCliVersion(yamlText) {
-  const match = yamlText.match(/^  cli-version:\r?\n(?:    .+\r?\n)*?    default:\s*['"]?([^'"\s]+)['"]?/m)
-  return match?.[1] ?? null
+  const match = yamlText.match(CLI_VERSION_DEFAULT_RE)
+  return match?.[2] ?? null
+}
+
+/** Render an action.yml template by injecting the `@extport/cli` version from package.json. */
+export function renderActionYaml(templateText, cliVersion) {
+  const current = parseActionCliVersion(templateText)
+  if (current !== CLI_VERSION_PLACEHOLDER) {
+    throw new Error(
+      `expected cli-version default placeholder ${CLI_VERSION_PLACEHOLDER}, got ${JSON.stringify(current)}`,
+    )
+  }
+  // Drop the template-only placeholder comment in the mirrored output and inject the real version.
+  const withoutHint = templateText.replace(/^    # Injected from packages\/cli\/package\.json.*\r?\n/m, '')
+  const rendered = withoutHint.replace(CLI_VERSION_DEFAULT_RE, `$1${cliVersion}$3`)
+  if (parseActionCliVersion(rendered) !== cliVersion || rendered.includes(CLI_VERSION_PLACEHOLDER)) {
+    throw new Error(`failed to inject cli-version ${cliVersion} into action.yml`)
+  }
+  return rendered
 }
 
 /** Pick the next patch tag in the `v1.*` line (e.g. `v1.5.1` -> `v1.5.2`). */
@@ -33,17 +53,19 @@ export function nextMirrorTag(existingTags, major = 1) {
   return `v${major}.${maxMinor}.${maxPatch + 1}`
 }
 
-export function verifyActionVersions(rootDir = REPO_ROOT) {
+export function verifyActionTemplates(rootDir = REPO_ROOT) {
   const pkg = JSON.parse(readFileSync(path.join(rootDir, 'packages/cli/package.json'), 'utf8'))
-  const expected = pkg.version
+  const version = pkg.version
   for (const rel of ACTION_FILES) {
     const fullPath = path.join(rootDir, 'actions', rel)
-    const actual = parseActionCliVersion(readFileSync(fullPath, 'utf8'))
-    if (actual !== expected) {
-      throw new Error(`actions/${rel} cli-version default (${actual}) does not match @extport/cli (${expected})`)
+    const template = readFileSync(fullPath, 'utf8')
+    try {
+      renderActionYaml(template, version)
+    } catch (err) {
+      throw new Error(`actions/${rel}: ${err instanceof Error ? err.message : String(err)}`)
     }
   }
-  return expected
+  return version
 }
 
 async function waitForNpmVersion(version, { attempts = 60, intervalMs = 5000 } = {}) {
@@ -90,8 +112,8 @@ function parseCliArgs(argv) {
 
 async function main() {
   const { dryRun, skipNpmCheck, targetRepo } = parseCliArgs(process.argv.slice(2))
-  const cliVersion = verifyActionVersions(REPO_ROOT)
-  console.log(`Verified actions/ match @extport/cli@${cliVersion}`)
+  const cliVersion = verifyActionTemplates(REPO_ROOT)
+  console.log(`Verified actions/ templates for @extport/cli@${cliVersion}`)
 
   if (!skipNpmCheck) {
     await waitForNpmVersion(cliVersion)
@@ -115,6 +137,11 @@ async function main() {
     }
     for (const entry of readdirSync(ACTIONS_DIR)) {
       cpSync(path.join(ACTIONS_DIR, entry), path.join(mirrorDir, entry), { recursive: true })
+    }
+    for (const rel of ACTION_FILES) {
+      const targetPath = path.join(mirrorDir, rel)
+      const template = readFileSync(targetPath, 'utf8')
+      writeFileSync(targetPath, renderActionYaml(template, cliVersion), 'utf8')
     }
 
     const status = git(mirrorDir, ['status', '--porcelain'])
