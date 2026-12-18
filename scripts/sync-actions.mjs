@@ -47,10 +47,16 @@ export function verifyActionVersions(rootDir = REPO_ROOT) {
 }
 
 async function waitForNpmVersion(version, { attempts = 36, intervalMs = 5000 } = {}) {
-  const url = `https://registry.npmjs.org/@extport/cli/${encodeURIComponent(version)}`
+  // Query the abbreviated packument instead of `/@extport/cli/<version>`:
+  // probing a version URL before publish can trigger npm CDN 404 negative
+  // caching for several minutes, stalling both this sync and installer E2E.
+  const url = 'https://registry.npmjs.org/@extport/cli'
   for (let i = 1; i <= attempts; i++) {
-    const res = await fetch(url, { method: 'HEAD' }).catch(() => null)
-    if (res?.ok) return
+    const res = await fetch(url, { headers: { accept: 'application/vnd.npm.install-v1+json' } }).catch(() => null)
+    if (res?.ok) {
+      const data = await res.json().catch(() => null)
+      if (data?.versions && Object.prototype.hasOwnProperty.call(data.versions, version)) return
+    }
     if (i === attempts) {
       throw new Error(`timed out waiting for @extport/cli@${version} on npm`)
     }

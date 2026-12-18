@@ -1,16 +1,27 @@
 name: Sync Actions Mirror
 
 # Mirrors actions/ from this monorepo into the read-only extport-dev/actions
-# distribution repo and advances its floating v1 tag. Runs whenever actions/
-# changes on main (and scripts/sync-actions.mjs waits for the pinned
-# @extport/cli version to appear on npm first, so bumping packages/cli and
-# actions/ in the same commit never points v1 at an unpublished CLI).
+# distribution repo and advances its floating v1 tag.
+#
+# - When a push bumps packages/cli/package.json alongside actions/, the push
+#   trigger defers to cli-release.yml (which invokes this via workflow_call
+#   after `publish` succeeds) so we never probe npm before publish finishes.
+# - When a push edits actions/ without bumping @extport/cli (e.g. README or
+#   composite script fixes), the push trigger syncs immediately.
 on:
   push:
     branches: [main]
     paths:
       - 'actions/**'
       - 'scripts/sync-actions.mjs'
+  workflow_call:
+    secrets:
+      ACTIONS_SYNC_APP_CLIENT_ID:
+        required: false
+      ACTIONS_SYNC_APP_PRIVATE_KEY:
+        required: false
+      ACTIONS_MIRROR_TOKEN:
+        required: false
   workflow_dispatch: {}
 
 concurrency:
@@ -25,13 +36,28 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
+        with:
+          fetch-depth: 2
+
+      - name: Check whether CLI release handles this push
+        id: cli-version
+        if: github.event_name == 'push'
+        uses: rxliuli/version-check@v1
+        with:
+          file: packages/cli/package.json
+
+      - name: Skip push sync while CLI Release publishes first
+        if: github.event_name == 'push' && steps.cli-version.outputs.changed == 'true'
+        run: echo "::notice::packages/cli version changed in this push; deferring mirror sync to cli-release.yml after npm publish."
 
       - uses: actions/setup-node@v6
+        if: github.event_name != 'push' || steps.cli-version.outputs.changed != 'true'
         with:
           node-version: 24
 
       - name: Check mirror credentials
         id: auth
+        if: github.event_name != 'push' || steps.cli-version.outputs.changed != 'true'
         env:
           APP_CLIENT_ID: ${{ secrets.ACTIONS_SYNC_APP_CLIENT_ID }}
           APP_PRIVATE_KEY: ${{ secrets.ACTIONS_SYNC_APP_PRIVATE_KEY }}
@@ -58,7 +84,7 @@ jobs:
           permission-contents: write
 
       - name: Mirror actions/ to extport-dev/actions
-        if: steps.auth.outputs.mode != 'none'
+        if: steps.auth.outputs.mode == 'app' || steps.auth.outputs.mode == 'pat'
         env:
           ACTIONS_MIRROR_TOKEN: ${{ steps.auth.outputs.mode == 'app' && steps.app-token.outputs.token || secrets.ACTIONS_MIRROR_TOKEN }}
           GIT_AUTHOR_NAME: 'github-actions[bot]'

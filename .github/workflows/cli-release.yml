@@ -59,6 +59,14 @@ jobs:
       UPDATER_DISPATCH_APP_CLIENT_ID: ${{ secrets.UPDATER_DISPATCH_APP_CLIENT_ID }}
       UPDATER_DISPATCH_APP_PRIVATE_KEY: ${{ secrets.UPDATER_DISPATCH_APP_PRIVATE_KEY }}
 
+  sync-actions:
+    needs: publish
+    uses: ./.github/workflows/actions-sync.yml
+    secrets:
+      ACTIONS_SYNC_APP_CLIENT_ID: ${{ secrets.ACTIONS_SYNC_APP_CLIENT_ID }}
+      ACTIONS_SYNC_APP_PRIVATE_KEY: ${{ secrets.ACTIONS_SYNC_APP_PRIVATE_KEY }}
+      ACTIONS_MIRROR_TOKEN: ${{ secrets.ACTIONS_MIRROR_TOKEN }}
+
   installer-macos:
     needs: [version, publish]
     runs-on: macos-latest
