@@ -50,7 +50,7 @@ Uploads an artifact (or, for Safari, just registers a version already delivered 
 
 ## `safari-build`
 
-Builds, signs, and uploads a Safari extension to App Store Connect. Needs a macOS runner (`runs-on: macos-latest`). Doesn't submit for review, and doesn't register the version with extport — follow it with `push` (`store: safari`, no `file`) for that.
+Builds, signs, and uploads a Safari extension to App Store Connect. Needs a macOS runner with Xcode 27 (`runs-on: xcode-27`, required for the iOS 27 SDK / ITMS-90725 from April 2027). Doesn't submit for review, and doesn't register the version with extport — follow it with `push` (`store: safari`, no `file`) for that.
 
 ```yaml
 # Explicit:

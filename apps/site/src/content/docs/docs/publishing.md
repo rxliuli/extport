@@ -235,7 +235,8 @@ jobs:
   safari:
     needs: version
     if: needs.version.outputs.changed == 'true'
-    runs-on: macos-26
+    # Xcode 27 (iOS 27 SDK) is required for App Store uploads from April 2027 (ITMS-90725).
+    runs-on: xcode-27
     # macOS runners bill at 10x Linux rates — a hung job burns your whole
     # month of free minutes, so every job here caps its runtime, this one
     # most of all.
