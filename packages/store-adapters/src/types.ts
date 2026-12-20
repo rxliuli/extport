@@ -34,6 +34,14 @@ export interface SubmissionResult {
    * error email per tick.
    */
   waiting?: boolean
+  /**
+   * Optional store-side in-flight upload handle (Firefox: AMO's upload UUID)
+   * returned alongside `waiting: true` so the reconciler persists it on the
+   * queued deployment_versions row and hands it back on the next tick instead
+   * of re-uploading a fresh archive every reconcile.
+   * Omitted or null clears any previously stored handle.
+   */
+  pendingUploadId?: string | null
   detail?: string
   /** A failed store API call behind a plain failure: its HTTP status and the store's error code, if any. */
   status?: number
@@ -92,6 +100,7 @@ export interface StoreAdapter<TCredentials = unknown> {
     version: string,
     platform?: string,
     sourceArtifact?: ArrayBuffer,
+    pendingUploadId?: string,
   ): Promise<SubmissionResult>
   /** Only stores that can cancel an in-review submission implement this (Chrome, Safari). */
   withdraw?(credentials: TCredentials, target: StoreTarget, platform?: string): Promise<void>

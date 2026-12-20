@@ -1,6 +1,6 @@
 import type { CredentialCheck, FirefoxCredentials, StoreAdapter, StoreState, SubmissionResult, VersionKnowledge } from './types'
 import { signJwtHS256 } from './jwt'
-import { pollUntil, truncate, type FetchLike, storeApiError, submitFailure, fetchWithTimeout } from './util'
+import { pollUntil, sleep, truncate, type FetchLike, storeApiError, submitFailure, fetchWithTimeout } from './util'
 
 const BASE = 'https://addons.mozilla.org'
 const PROFILE_URL = `${BASE}/api/v5/accounts/profile/`
@@ -70,16 +70,19 @@ export interface PollOptions {
   attempts: number
 }
 
-const DEFAULT_POLL: PollOptions = { intervalMs: 4000, attempts: 5 }
+const DEFAULT_POLL: PollOptions = { intervalMs: 4000, attempts: 10 }
 
-async function submit(
+interface AmoUploadStatus {
+  processed?: boolean
+  valid?: boolean
+  validation?: unknown
+}
+
+async function uploadZip(
   credentials: FirefoxCredentials,
-  addonId: string,
   artifact: ArrayBuffer,
   fetchImpl: FetchLike,
-  poll: PollOptions,
-  sourceArtifact?: ArrayBuffer,
-): Promise<SubmissionResult> {
+): Promise<{ uuid: string } | SubmissionResult> {
   const form = new FormData()
   form.append('channel', 'listed')
   form.append('upload', new Blob([artifact], { type: 'application/zip' }), 'extension.zip')
@@ -93,34 +96,102 @@ async function submit(
     return submitFailure('upload rejected', uploadRes.status, await uploadRes.text())
   }
   const uploadBody = (await uploadRes.json()) as { uuid: string }
-  const uuid = uploadBody.uuid
+  return { uuid: uploadBody.uuid }
+}
 
-  // AMO validates asynchronously (usually seconds). Poll briefly and finish
-  // the create-version step now if it completes in time; if not, don't fail —
-  // just retry the whole upload on the next reconcile tick (cheap, and AMO's
-  // daily upload quota comfortably covers a 30-minute reconcile cadence).
+async function submit(
+  credentials: FirefoxCredentials,
+  addonId: string,
+  artifact: ArrayBuffer,
+  fetchImpl: FetchLike,
+  poll: PollOptions,
+  sourceArtifact?: ArrayBuffer,
+  pendingUploadId?: string,
+): Promise<SubmissionResult> {
+  let uuid = pendingUploadId
+  let processed: AmoUploadStatus | null = null
+  let pollAttempts = poll.attempts
+
+  // Resume an in-flight AMO upload from a prior reconcile tick instead of
+  // uploading a fresh zip every 30 minutes. Large bundles (e.g. multi-MB
+  // background scripts) routinely outlast a single poll window on AMO's
+  // addons-linter; discarding the uuid and re-uploading every tick burns
+  // AMO's daily upload quota into a 24h 429 loop.
+  if (uuid) {
+    const checkRes = await fetchImpl(`${UPLOAD_URL}${uuid}/`, {
+      headers: { authorization: await amoAuthHeader(credentials) },
+    })
+    if (checkRes.status === 429) {
+      return { ...(await rateLimited(checkRes, 'upload status check')), pendingUploadId: uuid }
+    }
+    if (checkRes.status === 404 || checkRes.status === 410) {
+      // Upload expired or was purged on AMO — fall through to upload fresh.
+      uuid = undefined
+    } else if (checkRes.ok) {
+      const body = (await checkRes.json()) as AmoUploadStatus
+      if (body.processed) {
+        processed = body
+      } else {
+        pollAttempts = Math.max(0, poll.attempts - 1)
+      }
+    } else {
+      pollAttempts = Math.max(0, poll.attempts - 1)
+    }
+  }
+
+  if (!uuid) {
+    const uploaded = await uploadZip(credentials, artifact, fetchImpl)
+    if (!('uuid' in uploaded)) return uploaded
+    uuid = uploaded.uuid
+    pollAttempts = poll.attempts
+  } else if (!processed && pollAttempts > 0) {
+    // Space the next status poll after the initial resume check above.
+    await sleep(poll.intervalMs)
+  }
+
+  // AMO validates asynchronously (usually seconds, longer for large bundles).
+  // Poll briefly and finish the create-version step now if it completes in
+  // time; if not, keep `pendingUploadId` on the queued row so the next
+  // reconcile checks this same upload instead of re-uploading.
   // Critically this must report `waiting`, not `submitted` — the
   // create-version call below (the only thing that turns an upload into a
   // real, listed AMO version) never ran, so the queued row has to stay
   // queued for a real retry, not flip to in_review over a version AMO has
   // never heard of.
-  const processed = await pollUntil(
-    async () => {
-      const res = await fetchImpl(`${UPLOAD_URL}${uuid}/`, {
-        headers: { authorization: await amoAuthHeader(credentials) },
-      })
-      if (!res.ok) return null
-      const body = (await res.json()) as { processed?: boolean; valid?: boolean; validation?: unknown }
-      return body.processed ? body : null
-    },
-    poll,
-  )
+  if (!processed && pollAttempts > 0) {
+    let pollRateLimited: SubmissionResult | null = null
+    processed = await pollUntil(
+      async () => {
+        const res = await fetchImpl(`${UPLOAD_URL}${uuid}/`, {
+          headers: { authorization: await amoAuthHeader(credentials) },
+        })
+        if (res.status === 429) {
+          pollRateLimited = { ...(await rateLimited(res, 'upload status check')), pendingUploadId: uuid }
+          return {}
+        }
+        if (!res.ok) return null
+        const body = (await res.json()) as AmoUploadStatus
+        return body.processed ? body : null
+      },
+      { intervalMs: poll.intervalMs, attempts: pollAttempts },
+    )
+    if (pollRateLimited) return pollRateLimited
+  }
 
   if (!processed) {
-    return { submitted: false, waiting: true, detail: 'upload accepted, still validating — will retry on the next reconcile' }
+    return {
+      submitted: false,
+      waiting: true,
+      pendingUploadId: uuid,
+      detail: 'upload accepted, still validating — will retry on the next reconcile',
+    }
   }
   if (!processed.valid) {
-    return { submitted: false, detail: `validation failed: ${truncate(JSON.stringify(processed.validation ?? ''))}` }
+    return {
+      submitted: false,
+      pendingUploadId: null,
+      detail: `validation failed: ${truncate(JSON.stringify(processed.validation ?? ''))}`,
+    }
   }
 
   // AMO requires source for bundled/minified submissions, uploaded alongside
@@ -141,7 +212,9 @@ async function submit(
     headers: { authorization: await amoAuthHeader(credentials) },
     body: versionBody,
   })
-  if (versionRes.status === 429) return rateLimited(versionRes, 'version creation')
+  if (versionRes.status === 429) {
+    return { ...(await rateLimited(versionRes, 'version creation')), pendingUploadId: uuid }
+  }
   if (!versionRes.ok) {
     return submitFailure('version creation failed', versionRes.status, await versionRes.text())
   }
@@ -221,8 +294,8 @@ export function createFirefoxAdapter(
       return { ok: false, reason: `amo rejected the JWT credentials: ${truncate(await res.text())}` }
     },
     getState: (credentials, target) => getState(credentials, target.storeItemId, fetchImpl),
-    submit: (credentials, target, artifact, _version, _platform, sourceArtifact) =>
-      submit(credentials, target.storeItemId, artifact, fetchImpl, poll, sourceArtifact),
+    submit: (credentials, target, artifact, _version, _platform, sourceArtifact, pendingUploadId) =>
+      submit(credentials, target.storeItemId, artifact, fetchImpl, poll, sourceArtifact, pendingUploadId),
     confirmAbsent: (credentials, target, version) => confirmAbsent(credentials, target.storeItemId, version, fetchImpl),
     // Firefox review is automated/near-instant for the vast majority of submissions —
     // there is nothing in-flight to cancel by the time we could act on it.

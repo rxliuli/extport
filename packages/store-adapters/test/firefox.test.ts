@@ -63,6 +63,7 @@ describe('firefox adapter — submit', () => {
     const result = await createFirefoxAdapter(fetch).submit(creds, { storeItemId: ADDON }, new ArrayBuffer(8), '1.0.0')
     expect(result.submitted).toBe(false)
     expect(result.waiting).toBe(true)
+    expect(result.pendingUploadId).toBe('u1')
     expect(result.detail).toMatch(/rate limited during version creation/)
     // 15013 raw seconds is the daily quota talking — translated for humans.
     expect(result.detail).toMatch(/about 4\.2 hours/)
@@ -132,9 +133,115 @@ describe('firefox adapter — submit', () => {
     // resolve since nothing on AMO's side would ever match it).
     expect(result.submitted).toBe(false)
     expect(result.waiting).toBe(true)
+    expect(result.pendingUploadId).toBe('u1')
     expect(result.detail).toMatch(/still validating/)
     // upload + FAST_POLL.attempts polls, no version-create call
     expect(calls).toHaveLength(1 + FAST_POLL.attempts)
+  })
+
+  it('resumes a pendingUploadId directly without re-uploading when AMO finished validating', async () => {
+    const { fetch, calls } = queueFetch([
+      { status: 200, body: { processed: true, valid: true } },
+      { status: 201, body: {} },
+    ])
+    const result = await createFirefoxAdapter(fetch, FAST_POLL).submit(
+      creds,
+      { storeItemId: ADDON },
+      new ArrayBuffer(8),
+      '1.0.0',
+      undefined,
+      undefined,
+      'u-prev',
+    )
+    expect(result).toEqual({ submitted: true })
+    expect(calls).toHaveLength(2)
+    expect(calls[0]!.url).toBe('https://addons.mozilla.org/api/v5/addons/upload/u-prev/')
+    expect(calls[1]!.url).toBe(`https://addons.mozilla.org/api/v5/addons/addon/${ADDON}/versions/`)
+    expect((calls[1]!.init?.body as FormData).get('upload')).toBe('u-prev')
+  })
+
+  it('keeps polling an in-flight pendingUploadId and preserves it if validation still has not finished', async () => {
+    const entries = Array.from({ length: FAST_POLL.attempts }, () => ({ status: 200, body: { processed: false } }))
+    const { fetch, calls } = queueFetch(entries)
+    const result = await createFirefoxAdapter(fetch, FAST_POLL).submit(
+      creds,
+      { storeItemId: ADDON },
+      new ArrayBuffer(8),
+      '1.0.0',
+      undefined,
+      undefined,
+      'u-prev',
+    )
+    expect(result.submitted).toBe(false)
+    expect(result.waiting).toBe(true)
+    expect(result.pendingUploadId).toBe('u-prev')
+    expect(calls).toHaveLength(FAST_POLL.attempts)
+    expect(calls.every((c) => c.url === 'https://addons.mozilla.org/api/v5/addons/upload/u-prev/')).toBe(true)
+  })
+
+  it('falls back to a fresh upload when a persisted pendingUploadId has expired on AMO (404/410)', async () => {
+    const { fetch, calls } = queueFetch([
+      { status: 404, body: { detail: 'Not found.' } },
+      { status: 200, body: { uuid: 'u-fresh' } },
+      { status: 200, body: { processed: true, valid: true } },
+      { status: 201, body: {} },
+    ])
+    const result = await createFirefoxAdapter(fetch, FAST_POLL).submit(
+      creds,
+      { storeItemId: ADDON },
+      new ArrayBuffer(8),
+      '1.0.0',
+      undefined,
+      undefined,
+      'u-expired',
+    )
+    expect(result).toEqual({ submitted: true })
+    expect(calls.map((c) => c.url)).toEqual([
+      'https://addons.mozilla.org/api/v5/addons/upload/u-expired/',
+      'https://addons.mozilla.org/api/v5/addons/upload/',
+      'https://addons.mozilla.org/api/v5/addons/upload/u-fresh/',
+      `https://addons.mozilla.org/api/v5/addons/addon/${ADDON}/versions/`,
+    ])
+  })
+
+  it('preserves pendingUploadId when AMO rate-limits the upload status check', async () => {
+    const { fetch, calls } = queueFetch([
+      { status: 429, body: { detail: 'Request was throttled. Expected available in 45 seconds.' } },
+    ])
+    const result = await createFirefoxAdapter(fetch, FAST_POLL).submit(
+      creds,
+      { storeItemId: ADDON },
+      new ArrayBuffer(8),
+      '1.0.0',
+      undefined,
+      undefined,
+      'u-prev',
+    )
+    expect(result.submitted).toBe(false)
+    expect(result.waiting).toBe(true)
+    expect(result.pendingUploadId).toBe('u-prev')
+    expect(result.detail).toMatch(/rate limited during upload status check/)
+    expect(calls).toHaveLength(1)
+  })
+
+  it('clears pendingUploadId when a resumed upload finishes with validation errors', async () => {
+    const { fetch, calls } = queueFetch([
+      { status: 200, body: { processed: true, valid: false, validation: { messages: ['bad manifest'] } } },
+    ])
+    const result = await createFirefoxAdapter(fetch, FAST_POLL).submit(
+      creds,
+      { storeItemId: ADDON },
+      new ArrayBuffer(8),
+      '1.0.0',
+      undefined,
+      undefined,
+      'u-prev',
+    )
+    expect(result.submitted).toBe(false)
+    expect(result.waiting).toBeUndefined()
+    expect(result.pendingUploadId).toBeNull()
+    expect(result.detail).toContain('bad manifest')
+    expect(calls).toHaveLength(1)
   })
 
   it('reports invalid uploads as a real failure, without creating a version', async () => {

@@ -2409,3 +2409,160 @@ describe('POST /v1/extensions/:id/reconcile — manual trigger', () => {
     expect(res.status).toBe(202)
   })
 })
+
+async function setupFirefoxScenario(
+  opts: {
+    artifacts?: { version: string }[]
+    versions?: { version: string; status: DeploymentVersion['status']; pendingUploadId?: string | null }[]
+  } = {},
+) {
+  const db = createDb(env.DB)
+  const tenantId = newId('tenant')
+  const dekInfo = await provisionTenantDek(env)
+  await db.insert(tenants).values({
+    id: tenantId,
+    name: 't',
+    email: 't@test.com',
+    dekEncrypted: dekInfo.dekEncrypted,
+    dekKeyVersion: dekInfo.dekKeyVersion,
+    settings: {},
+  })
+
+  const extensionId = newId('extension')
+  await db.insert(extensions).values({ id: extensionId, tenantId, name: 'Ext' })
+
+  const dek = await tenantDek(env, dekInfo)
+  const encryptedPayload = await encryptJson(dek, { jwtIssuer: 'user:1:23', jwtSecret: 'amosecret' })
+  const credentialId = newId('storeCredential')
+  await db.insert(storeCredentials).values({
+    id: credentialId,
+    tenantId,
+    store: 'firefox',
+    label: 'firefox',
+    hint: '1:23',
+    encryptedPayload,
+    keyVersion: dekInfo.dekKeyVersion,
+    status: 'active',
+  })
+
+  const targetId = newId('publishTarget')
+  await db.insert(publishTargets).values({
+    id: targetId,
+    tenantId,
+    extensionId,
+    store: 'firefox',
+    storeItemId: 'imp-translate',
+    credentialId,
+  })
+
+  const artifactIdByVersion = new Map<string, string>()
+  for (const a of opts.artifacts ?? []) {
+    const r2Key = `artifacts/${tenantId}/${extensionId}/${a.version}/firefox.zip`
+    const artifactId = newId('artifact')
+    await db.insert(artifacts).values({
+      id: artifactId,
+      tenantId,
+      extensionId,
+      version: a.version,
+      store: 'firefox',
+      source: 'cli_upload',
+      r2Key,
+      sha256: 'f'.repeat(64),
+      size: 4,
+    })
+    await env.ARTIFACTS.put(r2Key, new Uint8Array([1, 2, 3, 4]))
+    artifactIdByVersion.set(a.version, artifactId)
+  }
+
+  for (const v of opts.versions ?? []) {
+    await db.insert(deploymentVersions).values({
+      id: newId('deploymentVersion'),
+      tenantId,
+      extensionId,
+      store: 'firefox',
+      version: v.version,
+      status: v.status,
+      pendingUploadId: v.pendingUploadId ?? null,
+      artifactId: v.status === 'queued' ? (artifactIdByVersion.get(v.version) ?? null) : null,
+    })
+  }
+
+  return { db, tenantId, extensionId, targetId }
+}
+
+describe('runReconciliation — Firefox pendingUploadId persistence across ticks', () => {
+  it('persists AMO upload uuid when submit waits, resumes without re-uploading on the next tick, and clears it once submitted', async () => {
+    const { db, tenantId, extensionId } = await setupFirefoxScenario({
+      artifacts: [{ version: '0.2.25' }],
+      versions: [
+        { version: '0.2.23', status: 'online' },
+        { version: '0.2.25', status: 'queued' },
+      ],
+    })
+
+    // Tick 1: upload succeeds (u-amo-1), first status check gets 429 so submit returns waiting + pendingUploadId immediately.
+    const tick1Fetch = routedFetch([
+      { test: (u) => u.endsWith('/addons/addon/imp-translate/'), respond: () => ({ status: 200, body: { current_version: { version: '0.2.23' } } }) },
+      { test: (u) => u.includes('/versions/?page_size=5'), respond: () => ({ status: 200, body: { results: [{ version: '0.2.23', file: { status: 'public' } }] } }) },
+      { test: (u, i) => u.endsWith('/addons/upload/') && i?.method === 'POST', respond: () => ({ status: 200, body: { uuid: 'u-amo-1' } }) },
+      { test: (u) => u.endsWith('/addons/upload/u-amo-1/'), respond: () => ({ status: 429, body: { detail: 'Request was throttled. Expected available in 15 seconds.' } }) },
+    ])
+    globalThis.fetch = tick1Fetch.fetch
+    const { notifier, sent } = recordingNotifier()
+
+    const s1 = await runReconciliation(env, db, { tenantId }, notifier)
+    expect(s1).toEqual({ processed: 1, submitted: 0, blocked: 0, errors: 0, skipped: 0 })
+    expect(sent).toHaveLength(0)
+
+    const afterTick1 = await versionsFor(db, extensionId)
+    expect(afterTick1).toMatchObject([
+      { version: '0.2.23', status: 'online' },
+      { version: '0.2.25', status: 'queued', pendingUploadId: 'u-amo-1' },
+    ])
+
+    // Tick 2: AMO has finished validating u-amo-1 -> reconcile must reuse u-amo-1 (no fresh POST /upload/) and clear pendingUploadId.
+    const tick2Fetch = routedFetch([
+      { test: (u) => u.endsWith('/addons/addon/imp-translate/'), respond: () => ({ status: 200, body: { current_version: { version: '0.2.23' } } }) },
+      { test: (u) => u.includes('/versions/?page_size=5'), respond: () => ({ status: 200, body: { results: [{ version: '0.2.23', file: { status: 'public' } }] } }) },
+      { test: (u) => u.endsWith('/addons/upload/u-amo-1/'), respond: () => ({ status: 200, body: { processed: true, valid: true } }) },
+      { test: (u, i) => u.endsWith('/addons/addon/imp-translate/versions/') && i?.method === 'POST', respond: () => ({ status: 201, body: {} }) },
+    ])
+    globalThis.fetch = tick2Fetch.fetch
+
+    const s2 = await runReconciliation(env, db, { tenantId }, notifier)
+    expect(s2).toEqual({ processed: 1, submitted: 1, blocked: 0, errors: 0, skipped: 0 })
+    expect(tick2Fetch.calls.some((c) => c.url.endsWith('/addons/upload/') && c.init?.method === 'POST')).toBe(false)
+    expect(tick2Fetch.calls.some((c) => c.url.endsWith('/addons/upload/u-amo-1/'))).toBe(true)
+
+    const afterTick2 = await versionsFor(db, extensionId)
+    expect(afterTick2).toMatchObject([
+      { version: '0.2.23', status: 'online' },
+      { version: '0.2.25', status: 'in_review', pendingUploadId: null },
+    ])
+  })
+
+  it('clears a persisted pendingUploadId when AMO reports the resumed upload invalid', async () => {
+    const { db, tenantId, extensionId } = await setupFirefoxScenario({
+      artifacts: [{ version: '0.2.25' }],
+      versions: [
+        { version: '0.2.23', status: 'online' },
+        { version: '0.2.25', status: 'queued', pendingUploadId: 'u-bad' },
+      ],
+    })
+
+    globalThis.fetch = routedFetch([
+      { test: (u) => u.endsWith('/addons/addon/imp-translate/'), respond: () => ({ status: 200, body: { current_version: { version: '0.2.23' } } }) },
+      { test: (u) => u.includes('/versions/?page_size=5'), respond: () => ({ status: 200, body: { results: [{ version: '0.2.23', file: { status: 'public' } }] } }) },
+      { test: (u) => u.endsWith('/addons/upload/u-bad/'), respond: () => ({ status: 200, body: { processed: true, valid: false, validation: { errors: 1 } } }) },
+    ]).fetch
+
+    const summary = await runReconciliation(env, db, { tenantId }, recordingNotifier().notifier)
+    expect(summary).toEqual({ processed: 1, submitted: 0, blocked: 0, errors: 1, skipped: 0 })
+
+    const rows = await versionsFor(db, extensionId)
+    expect(rows).toMatchObject([
+      { version: '0.2.23', status: 'online' },
+      { version: '0.2.25', status: 'queued', pendingUploadId: null },
+    ])
+  })
+})

@@ -306,6 +306,11 @@ export const deploymentVersions = sqliteTable(
       .notNull()
       .$defaultFn(() => 'queued'),
     statusDetail: text('status_detail'),
+    // Store-side in-flight upload handle persisted across reconcile ticks when
+    // async store validation outlasts a single submit() poll window (Firefox:
+    // AMO's upload UUID). Reused on the next tick instead of re-uploading a
+    // fresh archive every 30 minutes and burning AMO's daily upload quota.
+    pendingUploadId: text('pending_upload_id'),
     // Set once, when the row enters in_review — drives the stale_review
     // threshold and is never overwritten by later transitions.
     submittedAt: text('submitted_at'),

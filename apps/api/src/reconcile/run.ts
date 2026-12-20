@@ -728,18 +728,35 @@ async function reconcileLifecycle(
   // already delivered it out-of-band; submit() only needs the version/platform.
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const result = await adapter.submit(credentials as any, storeTarget, bytes, queued!.version, platform, sourceBytes)
+  const result = await adapter.submit(
+    credentials as any,
+    storeTarget,
+    bytes,
+    queued!.version,
+    platform,
+    sourceBytes,
+    queued!.pendingUploadId ?? undefined,
+  )
   if (!result.submitted) {
     if (result.waiting) {
       // Not an error — e.g. Safari waiting for the tenant's macOS pipeline
-      // to upload a binary, or Edge's validation outlasting the poll window.
-      // Keep the row queued and surface the reason where the dashboard shows
-      // details, then retry next tick.
+      // to upload a binary, or Firefox/Edge validation outlasting the poll
+      // window. Keep the row queued (preserving any in-flight upload handle
+      // returned by the adapter) and surface the reason on the dashboard.
       await db
         .update(deploymentVersions)
-        .set({ statusDetail: result.detail ?? null })
+        .set({
+          statusDetail: result.detail ?? null,
+          pendingUploadId: result.pendingUploadId ?? null,
+        })
         .where(eq(deploymentVersions.id, queued!.id))
       return 'noop'
+    }
+    if (queued!.pendingUploadId) {
+      await db
+        .update(deploymentVersions)
+        .set({ pendingUploadId: null })
+        .where(eq(deploymentVersions.id, queued!.id))
     }
     const detail = result.detail ?? `${target.store} submit failed without a detail message`
     throw result.status !== undefined
@@ -749,7 +766,12 @@ async function reconcileLifecycle(
 
   await db
     .update(deploymentVersions)
-    .set({ status: 'in_review', statusDetail: result.detail ?? null, submittedAt: new Date().toISOString() })
+    .set({
+      status: 'in_review',
+      statusDetail: result.detail ?? null,
+      pendingUploadId: null,
+      submittedAt: new Date().toISOString(),
+    })
     .where(eq(deploymentVersions.id, queued!.id))
   // Deliberately no email here: a push to N stores would burst N copies of
   // news the tenant already has (CI reported the push; the store announces

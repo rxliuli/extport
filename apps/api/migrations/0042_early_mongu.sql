@@ -1,0 +1,1 @@
+ALTER TABLE `deployment_versions` ADD `pending_upload_id` text;
