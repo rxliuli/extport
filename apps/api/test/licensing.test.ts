@@ -1,3 +1,4 @@
+import { env } from 'cloudflare:test'
 import { and, eq } from 'drizzle-orm'
 import { describe, expect, it } from 'vitest'
 import { activations, licenseEvents, licenses, plans, type License, type Plan } from '../src/db'
@@ -818,17 +819,58 @@ describe('host-based surface isolation', () => {
     expect(spa.headers.get('x-robots-tag')).toBe('noindex, nofollow')
   })
 
-  it('portal.extport.dev serves only the portal surface', async () => {
+  it('dash.extport.dev serves /robots.txt and marks SPA asset responses noindex', async () => {
+    const robots = await request('https://dash.extport.dev/robots.txt')
+    expect(robots.status).toBe(200)
+    expect(robots.headers.get('content-type')).toContain('text/plain')
+    expect(robots.headers.get('x-robots-tag')).toBe('noindex, nofollow')
+    expect(await robots.text()).toBe('User-agent: *\nDisallow: /\n')
+
+    const immutableAssets = {
+      fetch: async () => {
+        const res = new Response('<!doctype html><html><body>dash</body></html>', {
+          status: 200,
+          headers: { 'content-type': 'text/html; charset=utf-8' },
+        })
+        Object.defineProperty(res.headers, 'append', {
+          value: () => {
+            throw new TypeError("Can't modify immutable headers.")
+          },
+        })
+        return res
+      },
+    } as unknown as Fetcher
+    const spa = await request('https://dash.extport.dev/subscriptions', undefined, {
+      ...(env as Env),
+      ASSETS: immutableAssets,
+    })
+    expect(spa.status).toBe(200)
+    expect(spa.headers.get('x-robots-tag')).toBe('noindex, nofollow')
+    expect(await spa.text()).toContain('dash')
+  })
+
+  it('portal.extport.dev serves only the portal surface and /robots.txt, and marks responses noindex', async () => {
+    const robots = await request('https://portal.extport.dev/robots.txt')
+    expect(robots.status).toBe(200)
+    expect(robots.headers.get('content-type')).toContain('text/plain')
+    expect(robots.headers.get('x-robots-tag')).toBe('noindex, nofollow')
+    expect(await robots.text()).toBe('User-agent: *\nDisallow: /\n')
+
     const foreignApi = await request('https://portal.extport.dev/api/v1/plans')
     expect(foreignApi.status).toBe(404)
+    expect(foreignApi.headers.get('x-robots-tag')).toBe('noindex, nofollow')
+
     const dashRoute = await request('https://portal.extport.dev/extensions/ext_x')
     expect(dashRoute.status).toBe(302)
     expect(dashRoute.headers.get('location')).toBe('/portal')
+    expect(dashRoute.headers.get('x-robots-tag')).toBe('noindex, nofollow')
+
     // The portal's own API prefix passes through the guard (404 here means it
     // reached the route tree, which requires a real session/payload — not the
     // host guard's flat rejection of foreign paths).
     const ownApi = await request('https://portal.extport.dev/api/v1/portal/licenses')
     expect([200, 401]).toContain(ownApi.status)
+    expect(ownApi.headers.get('x-robots-tag')).toBe('noindex, nofollow')
   })
 })
 
@@ -1083,7 +1125,12 @@ describe('recurring licensing & server-side entitlement API', () => {
     })
     expect(detailRes.status).toBe(200)
     const detail = (await detailRes.json()) as {
-      activations: Array<{ deviceFingerprint: string; ipHint: string | null; uaHint: string | null; geoHint: string | null }>
+      activations: Array<{
+        deviceFingerprint: string
+        ipHint: string | null
+        uaHint: string | null
+        geoHint: string | null
+      }>
     }
     expect(detail.activations).toHaveLength(1)
     expect(detail.activations[0]).toMatchObject({
@@ -1163,10 +1210,9 @@ describe('manual license revoke', () => {
     expect(checkExisting.data?.isActive).toBe(false)
 
     // Server-side entitlements & bind also reject the locked license.
-    const entRes = await request(
-      `/api/v1/licensing/entitlements?extensionId=${extension.id}&key=${license.key}`,
-      { headers: { authorization: `Bearer ${apiKey}` } },
-    )
+    const entRes = await request(`/api/v1/licensing/entitlements?extensionId=${extension.id}&key=${license.key}`, {
+      headers: { authorization: `Bearer ${apiKey}` },
+    })
     expect(entRes.status).toBe(200)
     expect(await entRes.json()).toMatchObject({ active: false, tier: 'free', licenseId: license.id })
 

@@ -35,10 +35,10 @@ export function PortalShell({ children, actions }: { children: ReactNode; action
             </a>
           </span>
           <nav className="flex items-center gap-4">
-            <a href={`${SITE_URL}/privacy`} target="_blank" rel="noreferrer" className="hover:text-foreground">
+            <a href={`${SITE_URL}/privacy/`} target="_blank" rel="noreferrer" className="hover:text-foreground">
               Privacy
             </a>
-            <a href={`${SITE_URL}/terms`} target="_blank" rel="noreferrer" className="hover:text-foreground">
+            <a href={`${SITE_URL}/terms/`} target="_blank" rel="noreferrer" className="hover:text-foreground">
               Terms
             </a>
           </nav>

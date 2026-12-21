@@ -21,17 +21,19 @@ const app = new Hono<AppEnv>()
 // asset layer served the dashboard SPA on any host, e.g. api.extport.dev/login).
 // Unknown hosts (localhost dev, *.workers.dev, tests) behave like dash: fully open.
 const PORTAL_PATHS = [/^\/portal/, /^\/purchase/, /^\/assets\//, /^\/favicon/, /^\/api\/v1\/portal\//]
-const API_ROBOTS_TXT = 'User-agent: *\nDisallow: /\n'
+const NON_INDEXABLE_HOSTS = new Set(['api.extport.dev', 'dash.extport.dev', 'portal.extport.dev'])
+const ROBOTS_TXT = 'User-agent: *\nDisallow: /\n'
 app.use('*', async (c, next) => {
   const url = new URL(c.req.url)
-  if (url.hostname === 'api.extport.dev') {
+  const nonIndexable = NON_INDEXABLE_HOSTS.has(url.hostname)
+  if (nonIndexable) {
     c.header('X-Robots-Tag', 'noindex, nofollow')
     if (url.pathname === '/robots.txt') {
-      return c.text(API_ROBOTS_TXT, 200, { 'Cache-Control': 'public, max-age=86400' })
+      return c.text(ROBOTS_TXT, 200, { 'Cache-Control': 'public, max-age=86400' })
     }
-    if (!url.pathname.startsWith('/api')) {
-      return c.json({ error: 'not found' }, 404)
-    }
+  }
+  if (url.hostname === 'api.extport.dev' && !url.pathname.startsWith('/api')) {
+    return c.json({ error: 'not found' }, 404)
   }
   if (url.hostname === 'portal.extport.dev' && !PORTAL_PATHS.some((re) => re.test(url.pathname))) {
     // API paths outside the portal surface are hidden; everything else is a
@@ -40,6 +42,13 @@ app.use('*', async (c, next) => {
     return c.redirect('/portal', 302)
   }
   await next()
+  // Raw Response returns (such as c.env.ASSETS.fetch) bypass Hono's pre-next
+  // c.header() buffer and carry immutable headers in Workers, so re-wrap here.
+  if (nonIndexable && !c.res.headers.has('X-Robots-Tag')) {
+    const res = new Response(c.res.body, c.res)
+    res.headers.set('X-Robots-Tag', 'noindex, nofollow')
+    c.res = res
+  }
 })
 
 app.use('*', withDb)
@@ -94,7 +103,12 @@ export default {
       // account-scoped token. Without it the rollup would quietly record zero
       // activity for every extension, so refuse to run instead.
       if (!env.ANALYTICS_API_TOKEN || !env.CLOUDFLARE_ACCOUNT_ID) {
-        console.error(JSON.stringify({ level: 'error', message: 'analytics rollup skipped: ANALYTICS_API_TOKEN or CLOUDFLARE_ACCOUNT_ID not configured' }))
+        console.error(
+          JSON.stringify({
+            level: 'error',
+            message: 'analytics rollup skipped: ANALYTICS_API_TOKEN or CLOUDFLARE_ACCOUNT_ID not configured',
+          }),
+        )
         return
       }
       const waeQuery = createWaeQuery({ accountId: env.CLOUDFLARE_ACCOUNT_ID, apiToken: env.ANALYTICS_API_TOKEN })
@@ -127,7 +141,15 @@ export default {
     for (const message of batch.messages) {
       try {
         const summary = await runReconciliation(env, db, message.body, notifier)
-        console.log(JSON.stringify({ level: 'info', message: 'reconcile job complete', ...message.body, ...summary, attempts: message.attempts }))
+        console.log(
+          JSON.stringify({
+            level: 'info',
+            message: 'reconcile job complete',
+            ...message.body,
+            ...summary,
+            attempts: message.attempts,
+          }),
+        )
         // A skipped target was held by another invocation, so this job's
         // reconcile never happened for it. Come back once that one is likely
         // done — or, if it died holding the lock, once the lock has gone
@@ -141,7 +163,13 @@ export default {
       } catch (err) {
         // runReconciliation persists per-target errors itself — reaching
         // here is an infrastructure-level failure; let the queue redeliver.
-        console.error(JSON.stringify({ level: 'error', message: `reconcile job failed: ${(err as Error).message}`, ...message.body }))
+        console.error(
+          JSON.stringify({
+            level: 'error',
+            message: `reconcile job failed: ${(err as Error).message}`,
+            ...message.body,
+          }),
+        )
         message.retry({ delaySeconds: 60 })
       }
     }

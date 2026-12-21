@@ -15,6 +15,7 @@ const [starlightTypeDocWxt, wxtSidebarGroup] = createStarlightTypeDocPlugin()
 // https://astro.build/config
 export default defineConfig({
   site: 'https://extport.dev',
+  trailingSlash: 'always',
   vite: {
     plugins: [tailwindcss()],
   },
