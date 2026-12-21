@@ -135,8 +135,13 @@ test.describe('Billing & payment UI E2E', () => {
 
   test('subscription lifecycle: USD plans reuse one Stripe Product, checkout, webhook fulfillment, duplicate guard, and disable pause', async ({
     page,
-  }) => {
-    await loginAsFreshTenant(page, `e2e-sub-${Date.now()}`)
+  }, testInfo) => {
+    const runId = `${Date.now()}_${testInfo.retry}`
+    const aliceEmail = `alice-${runId}@example.com`
+    const aliceUserId = `usr_alice_${runId}`
+    const aliceCustomerId = `cus_alice_${runId}`
+    const aliceSubId = `sub_alice_${runId}`
+    await loginAsFreshTenant(page, `e2e-sub-${runId}`)
     const stripeAccountId = await connectStripeInSettings(page)
     const extensionId = await createExtensionAndOpenLicensing(page, 'Sub Pro Ext')
 
@@ -210,8 +215,8 @@ test.describe('Billing & payment UI E2E', () => {
       data: {
         extensionId,
         planId: proPlanId,
-        externalUserId: 'usr_alice_e2e',
-        email: 'alice@example.com',
+        externalUserId: aliceUserId,
+        email: aliceEmail,
         successUrl: 'http://localhost:5174/?ok=1',
         cancelUrl: 'http://localhost:5174/?cancel=1',
       },
@@ -225,30 +230,30 @@ test.describe('Billing & payment UI E2E', () => {
     const nowSec = Math.floor(Date.now() / 1000)
     const periodEndSec = nowSec + 30 * 24 * 60 * 60
     await postStripeWebhook(page, stripeAccountId, {
-      id: 'evt_e2e_sub_checkout_1',
+      id: `evt_e2e_sub_checkout_${runId}`,
       type: 'checkout.session.completed',
       data: {
         object: {
           id: checkoutBody.sessionId,
           mode: 'subscription',
           payment_status: 'paid',
-          customer: 'cus_alice_e2e',
-          subscription: 'sub_alice_e2e',
-          client_reference_id: 'usr_alice_e2e',
+          customer: aliceCustomerId,
+          subscription: aliceSubId,
+          client_reference_id: aliceUserId,
           amount_total: 599,
           currency: 'usd',
-          customer_details: { email: 'alice@example.com' },
+          customer_details: { email: aliceEmail },
           metadata: { extport_plan: proPlanId },
         },
       },
     })
     await postStripeWebhook(page, stripeAccountId, {
-      id: 'evt_e2e_sub_created_1',
+      id: `evt_e2e_sub_created_${runId}`,
       type: 'customer.subscription.created',
       data: {
         object: {
-          id: 'sub_alice_e2e',
-          customer: 'cus_alice_e2e',
+          id: aliceSubId,
+          customer: aliceCustomerId,
           status: 'active',
           cancel_at_period_end: false,
           items: {
@@ -260,8 +265,8 @@ test.describe('Billing & payment UI E2E', () => {
     })
 
     await page.reload()
-    await expect(page.getByText('alice@example.com')).toBeVisible()
-    await expect(page.getByText('usr_alice_e2e')).toBeVisible()
+    await expect(page.getByText(aliceEmail)).toBeVisible()
+    await expect(page.getByText(aliceUserId)).toBeVisible()
     await expect(page.getByText('$5.99', { exact: true })).toBeVisible()
 
     // Global Subscriptions page shows KPIs, cross-extension listing, search, and status filter.
@@ -270,19 +275,19 @@ test.describe('Billing & payment UI E2E', () => {
     await expect(page.getByText('Est. MRR')).toBeVisible()
     await expect(page.getByText('$5.99', { exact: true }).first()).toBeVisible()
     await expect(page.getByRole('link', { name: 'Sub Pro Ext' })).toBeVisible()
-    await expect(page.getByText('alice@example.com')).toBeVisible()
-    await expect(page.getByText('usr_alice_e2e')).toBeVisible()
+    await expect(page.getByText(aliceEmail)).toBeVisible()
+    await expect(page.getByText(aliceUserId)).toBeVisible()
     await expect(page.getByText('monthly')).toBeVisible()
 
     // Status filter + search filter.
     await page.getByRole('button', { name: /Past due/ }).click()
     await expect(page.getByText('No subscription matches your filters.')).toBeVisible()
     await page.getByRole('button', { name: /^Active/ }).click()
-    await expect(page.getByText('alice@example.com')).toBeVisible()
+    await expect(page.getByText(aliceEmail)).toBeVisible()
     await page.getByPlaceholder('Search by buyer email or user ID').fill('nobody@example.com')
     await expect(page.getByText('No subscription matches your filters.')).toBeVisible()
     await page.getByRole('button', { name: 'Clear search' }).click()
-    await expect(page.getByText('alice@example.com')).toBeVisible()
+    await expect(page.getByText(aliceEmail)).toBeVisible()
 
     // Buyer checkout-success page renders clean subscription confirmation (no activation code).
     await page.goto(`/purchase/success?session_id=${encodeURIComponent(checkoutBody.sessionId)}`)
@@ -297,8 +302,8 @@ test.describe('Billing & payment UI E2E', () => {
         extensionId,
         planId: proPlanId,
         interval: 'monthly',
-        externalUserId: 'usr_alice_e2e',
-        email: 'alice@example.com',
+        externalUserId: aliceUserId,
+        email: aliceEmail,
         successUrl: 'http://localhost:5174/?ok=1',
         cancelUrl: 'http://localhost:5174/?cancel=1',
       },
@@ -331,7 +336,7 @@ test.describe('Billing & payment UI E2E', () => {
     expect(blockedCheckoutRes.status()).toBe(400)
 
     const entRes = await page.request.get(
-      `/api/v1/subscriptions/entitlements?extensionId=${extensionId}&externalUserId=usr_alice_e2e`,
+      `/api/v1/subscriptions/entitlements?extensionId=${extensionId}&externalUserId=${encodeURIComponent(aliceUserId)}`,
     )
     expect(entRes.status()).toBe(200)
     const entBody = (await entRes.json()) as { active: boolean; tier: string }
@@ -341,7 +346,7 @@ test.describe('Billing & payment UI E2E', () => {
     const portalRes = await page.request.post('/api/v1/subscriptions/portal', {
       data: {
         extensionId,
-        externalUserId: 'usr_alice_e2e',
+        externalUserId: aliceUserId,
         returnUrl: 'http://localhost:5174/',
       },
     })
@@ -350,10 +355,10 @@ test.describe('Billing & payment UI E2E', () => {
     // Re-enable subscriptions -> plans & subscriber row return cleanly.
     await page.getByRole('button', { name: 'Re-enable subscriptions' }).click()
     await expect(page.getByText('$5.99/mo')).toBeVisible()
-    await expect(page.getByText('alice@example.com')).toBeVisible()
+    await expect(page.getByText(aliceEmail)).toBeVisible()
 
-    // Buyer Portal: sign in as alice@example.com and test end-of-period Monthly -> Yearly plan switching.
-    await page.goto('/api/v1/portal/dev-login?email=alice%40example.com')
+    // Buyer Portal: sign in as alice and test end-of-period Monthly -> Yearly plan switching.
+    await page.goto(`/api/v1/portal/dev-login?email=${encodeURIComponent(aliceEmail)}`)
     await expect(page.getByRole('heading', { name: 'Your purchases', level: 1 })).toBeVisible()
     await expect(page.getByText('Sub Pro Ext')).toBeVisible()
 
@@ -389,12 +394,12 @@ test.describe('Billing & payment UI E2E', () => {
     const yearlyPriceId = scheduleUpdate!.params['phases[1][items][0][price]']!
 
     await postStripeWebhook(page, stripeAccountId, {
-      id: 'evt_e2e_sub_switched_yearly_1',
+      id: `evt_e2e_sub_switched_yearly_${runId}`,
       type: 'customer.subscription.updated',
       data: {
         object: {
-          id: 'sub_alice_e2e',
-          customer: 'cus_alice_e2e',
+          id: aliceSubId,
+          customer: aliceCustomerId,
           status: 'active',
           cancel_at_period_end: false,
           schedule: null,
@@ -417,8 +422,11 @@ test.describe('Billing & payment UI E2E', () => {
 
   test('one-time license lifecycle: plan creation, webhook fulfillment, manual issuance, and disable guard', async ({
     page,
-  }) => {
-    await loginAsFreshTenant(page, `e2e-lic-${Date.now()}`)
+  }, testInfo) => {
+    const runId = `${Date.now()}_${testInfo.retry}`
+    const bobEmail = `bob-${runId}@example.com`
+    const manualEmail = `manual-${runId}@example.com`
+    await loginAsFreshTenant(page, `e2e-lic-${runId}`)
     const stripeAccountId = await connectStripeInSettings(page)
     const extensionId = await createExtensionAndOpenLicensing(page, 'License Pro Ext')
 
@@ -447,39 +455,39 @@ test.describe('Billing & payment UI E2E', () => {
 
     // Fulfill a Stripe one-time checkout webhook and verify license appears in UI.
     await postStripeWebhook(page, stripeAccountId, {
-      id: 'evt_e2e_lic_checkout_1',
+      id: `evt_e2e_lic_checkout_${runId}`,
       type: 'checkout.session.completed',
       data: {
         object: {
-          id: 'cs_e2e_lic_1',
+          id: `cs_e2e_lic_${runId}`,
           mode: 'payment',
           payment_status: 'paid',
-          payment_intent: 'pi_e2e_lic_1',
-          customer: 'cus_bob_e2e',
+          payment_intent: `pi_e2e_lic_${runId}`,
+          customer: `cus_bob_${runId}`,
           amount_total: 1999,
           currency: 'usd',
-          customer_details: { email: 'bob@example.com' },
+          customer_details: { email: bobEmail },
           metadata: { extport_plan: proPlanId },
         },
       },
     })
 
     await page.reload()
-    await expect(page.getByText('bob@example.com')).toBeVisible()
+    await expect(page.getByText(bobEmail)).toBeVisible()
     await expect(page.getByText('stripe', { exact: true })).toBeVisible()
 
     // Issue a manual license via the UI dialog.
     await page.getByRole('button', { name: 'Issue a license' }).click()
     const issueDialog = page.getByRole('dialog', { name: 'Issue a license' })
-    await issueDialog.getByLabel('Buyer email').fill('manual@example.com')
+    await issueDialog.getByLabel('Buyer email').fill(manualEmail)
     await issueDialog.getByRole('button', { name: 'Issue', exact: true }).click()
     await expect(issueDialog).toBeHidden()
 
-    await expect(page.getByText('manual@example.com')).toBeVisible()
+    await expect(page.getByText(manualEmail)).toBeVisible()
     await expect(page.getByText('manual', { exact: true })).toBeVisible()
 
     // Revoke the manually issued license from the extension Licensing tab via the Reason Select dropdown.
-    const manualRow = page.locator('tr', { hasText: 'manual@example.com' })
+    const manualRow = page.locator('tr', { hasText: manualEmail })
     const manualKey = (await manualRow.locator('code').first().textContent())!.trim()
     await manualRow.getByRole('button', { name: `Revoke license ${manualKey}` }).click()
     const revokeDialog = page.getByRole('dialog', { name: 'Revoke license?' })
@@ -519,7 +527,7 @@ test.describe('Billing & payment UI E2E', () => {
     expect(await activateLocked.json()).toMatchObject({ success: false })
 
     // Buyer portal renders locked status distinctly without exposing the internal reason.
-    await page.goto('/api/v1/portal/dev-login?email=manual%40example.com')
+    await page.goto(`/api/v1/portal/dev-login?email=${encodeURIComponent(manualEmail)}`)
     await expect(page.getByRole('heading', { name: 'Your purchases', level: 1 })).toBeVisible()
     await expect(page.getByText('locked', { exact: true })).toBeVisible()
     await expect(page.getByText('Wrong product exchange')).toHaveCount(0)
@@ -534,7 +542,7 @@ test.describe('Billing & payment UI E2E', () => {
     await page.keyboard.press('Escape')
     await expect(globalManualRow.getByRole('button', { name: /Revoke|Restore/i })).toHaveCount(0)
 
-    const globalBobRow = page.locator('tr', { hasText: 'bob@example.com' })
+    const globalBobRow = page.locator('tr', { hasText: bobEmail })
     const bobKey = (await globalBobRow.locator('code').first().textContent())!.trim()
     await globalBobRow.getByRole('button', { name: `Revoke license ${bobKey}` }).click()
     const bobRevokeDialog = page.getByRole('dialog', { name: 'Revoke license?' })

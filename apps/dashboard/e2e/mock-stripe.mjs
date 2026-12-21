@@ -4,6 +4,7 @@ const PORT = Number(process.env.MOCK_STRIPE_PORT ?? 8791)
 
 let seq = 0
 let accountSeq = 0
+let sessionSeq = 0
 /** @type {Array<{ method: string; path: string; auth: string | undefined; stripeAccount: string | string[] | undefined; params: Record<string, string> }>} */
 let requests = []
 /** @type {Map<string, { id: string; status: string; subscription: string; phases: Array<{ start_date: number; end_date: number; items: Array<{ price: string; quantity: number }> }> }>} */
@@ -105,7 +106,7 @@ const server = http.createServer(async (req, res) => {
   }
 
   if (method === 'POST' && url.pathname === '/v1/checkout/sessions') {
-    const id = `cs_e2e_${++seq}`
+    const id = `cs_e2e_${++sessionSeq}`
     return sendJson(res, 200, {
       id,
       object: 'checkout.session',
@@ -190,10 +191,12 @@ const server = http.createServer(async (req, res) => {
     return sendJson(res, 200, sched)
   }
 
-  if (method === 'POST' && url.pathname.startsWith('/v1/subscription_schedules/') && url.pathname.endsWith('/release')) {
-    const id = decodeURIComponent(
-      url.pathname.slice('/v1/subscription_schedules/'.length, -'/release'.length),
-    )
+  if (
+    method === 'POST' &&
+    url.pathname.startsWith('/v1/subscription_schedules/') &&
+    url.pathname.endsWith('/release')
+  ) {
+    const id = decodeURIComponent(url.pathname.slice('/v1/subscription_schedules/'.length, -'/release'.length))
     const sched = schedules.get(id)
     if (!sched) return sendJson(res, 404, { error: { message: `No such subscription schedule: ${id}` } })
     sched.status = 'released'
