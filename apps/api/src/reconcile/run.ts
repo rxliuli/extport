@@ -88,6 +88,7 @@ interface JoinedRow {
 export interface ReconcileFilter {
   tenantId?: string
   extensionId?: string
+  store?: Store
 }
 
 export interface ReconcileSummary {
@@ -808,6 +809,7 @@ async function reconcileOne(
   row: JoinedRow,
   credentials: unknown,
   versionRows: DeploymentVersion[],
+  sweep: boolean,
 ): Promise<'noop' | 'submitted' | 'blocked'> {
   const { target } = row
   const adapter = getAdapter(target.store)
@@ -818,6 +820,12 @@ async function reconcileOne(
   const failures: TargetError[] = []
   for (const platform of platforms) {
     const lifecycleRows = versionRows.filter((v) => (v.platform ?? null) === (platform ?? null))
+    // On a routine cron sweep, leave already-settled platforms alone even when
+    // a sibling platform on the same target is still in review or queued (e.g.
+    // Safari iOS already live while macOS is still in review, or a macOS-only
+    // app whose platforms column is still null — Imp Translate 2026-12-21,
+    // Gmail Notifier 2026-12-18).
+    if (sweep && isLifecycleSettled(target, lifecycleRows, platform)) continue
     try {
       const outcome = await reconcileLifecycle(env, db, notifier, row, credentials, lifecycleRows, platform)
       if (outcome === 'submitted') submitted = true
@@ -885,6 +893,27 @@ async function reconcileOne(
  * deciding unlocked: the row and its versions are read once at the top of
  * the run either way, so the lock never guarded this decision.
  */
+function hasLifecycleError(
+  target: Pick<PublishTarget, 'lastErrorDetail' | 'lastErrors'>,
+  platform: string | undefined,
+): boolean {
+  if (target.lastErrorDetail === null) return false
+  if (!target.lastErrors || target.lastErrors.length === 0) return true
+  const dbPlatform = platform ?? null
+  return target.lastErrors.some((e) => e.platform === null || e.platform === dbPlatform)
+}
+
+function isLifecycleSettled(
+  target: Pick<PublishTarget, 'lastErrorDetail' | 'lastErrors' | 'lastReconciledAt'>,
+  lifecycleRows: DeploymentVersion[],
+  platform: string | undefined,
+): boolean {
+  if (hasLifecycleError(target, platform)) return false
+  if (lifecycleRows.some((v) => v.status === 'queued' || v.status === 'in_review')) return false
+  if (target.lastReconciledAt !== null) return true
+  return lifecycleRows.length > 0
+}
+
 function isSettled(row: JoinedRow, versionRows: DeploymentVersion[]): boolean {
   if (row.target.lastErrorDetail !== null) return false
   const active = versionRows.some((v) => v.status === 'queued' || v.status === 'in_review')
@@ -988,10 +1017,11 @@ export async function runReconciliation(
   filter: ReconcileFilter = {},
   notifier: Notifier = createEmailNotifier(env),
 ): Promise<ReconcileSummary> {
-  const sweep = !filter.tenantId && !filter.extensionId
+  const sweep = !filter.tenantId && !filter.extensionId && !filter.store
   const conditions = [eq(publishTargets.enabled, true)]
   if (filter.tenantId) conditions.push(eq(extensions.tenantId, filter.tenantId))
   if (filter.extensionId) conditions.push(eq(publishTargets.extensionId, filter.extensionId))
+  if (filter.store) conditions.push(eq(publishTargets.store, filter.store))
 
   const rows: JoinedRow[] = await db
     .select({ target: publishTargets, extension: extensions, credential: storeCredentials, tenant: tenants })
@@ -1070,7 +1100,7 @@ export async function runReconciliation(
       }
       const outcome = await withTargetLock(db, row, async () => {
         try {
-          return await reconcileOne(env, db, notifier, row, credentials, vRows)
+          return await reconcileOne(env, db, notifier, row, credentials, vRows, sweep)
         } catch (err) {
           const queuedVersion = vRows.find((v) => v.status === 'queued')?.version
           const errors = err instanceof TargetFailure ? err.errors : [toTargetError(err, null)]

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { createSafariAdapter } from '../src/safari'
+import { ascAuthHeader, createSafariAdapter } from '../src/safari'
 import { StoreApiError } from '../src/util'
 import { queueFetch, unreachableFetch } from './fetch-stub'
 
@@ -99,10 +99,59 @@ describe('safari adapter — getState', () => {
     expect(calls).toHaveLength(2)
   })
 
-  it('never retries a 4xx', async () => {
+  it('never retries a non-401 4xx', async () => {
     const { fetch, calls } = queueFetch([{ status: 404, body: 'not found' }])
     await expect(createSafariAdapter(fetch, FAST_RETRY).getState(await creds(), { storeItemId: APP_ID })).rejects.toThrow(/versions lookup failed/)
     expect(calls).toHaveLength(1)
+  })
+
+  it('backdates JWT iat by 30s to absorb minor forward clock skew while staying under Apple\'s 20-minute cap', async () => {
+    const before = Math.floor(Date.now() / 1000)
+    const header = await ascAuthHeader(await creds())
+    const after = Math.floor(Date.now() / 1000)
+    expect(header.startsWith('Bearer ')).toBe(true)
+    const payloadB64 = header.slice('Bearer '.length).split('.')[1]!
+    const payload = JSON.parse(atob(payloadB64.replaceAll('-', '+').replaceAll('_', '/'))) as {
+      iat: number
+      exp: number
+      aud: string
+    }
+    expect(payload.aud).toBe('appstoreconnect-v1')
+    expect(payload.iat).toBeGreaterThanOrEqual(before - 30)
+    expect(payload.iat).toBeLessThanOrEqual(after - 30)
+    expect(payload.exp - payload.iat).toBe(630)
+    expect(payload.exp - payload.iat).toBeLessThanOrEqual(1200)
+  })
+
+  it('retries a sporadic 401 NOT_AUTHORIZED once with a freshly signed JWT and succeeds', async () => {
+    const unauthorized = { errors: [{ status: '401', code: 'NOT_AUTHORIZED', detail: 'bad token' }] }
+    const { fetch, calls } = queueFetch([
+      { status: 401, body: unauthorized },
+      { status: 200, body: { data: [version('0.2.26', 'READY_FOR_DISTRIBUTION')] } },
+    ])
+    const state = await createSafariAdapter(fetch, FAST_RETRY).getState(await creds(), { storeItemId: APP_ID }, 'ios')
+    expect(state.live).toEqual({ known: true, version: '0.2.26' })
+    expect(calls).toHaveLength(2)
+    const auth1 = (calls[0]!.init?.headers as Record<string, string>).authorization
+    const auth2 = (calls[1]!.init?.headers as Record<string, string>).authorization
+    expect(auth1).toBeTruthy()
+    expect(auth2).toBeTruthy()
+    expect(auth2).not.toBe(auth1)
+  })
+
+  it('stops after one fresh-JWT retry when 401 NOT_AUTHORIZED persists', async () => {
+    const unauthorized = { errors: [{ status: '401', code: 'NOT_AUTHORIZED', detail: 'revoked key' }] }
+    const { fetch, calls } = queueFetch([
+      { status: 401, body: unauthorized },
+      { status: 401, body: unauthorized },
+      { status: 200, body: { data: [] } },
+    ])
+    const err = await createSafariAdapter(fetch, FAST_RETRY)
+      .getState(await creds(), { storeItemId: APP_ID }, 'ios')
+      .catch((e: unknown) => e)
+    expect(err).toBeInstanceOf(StoreApiError)
+    expect(err).toMatchObject({ status: 401, code: 'NOT_AUTHORIZED' })
+    expect(calls).toHaveLength(2)
   })
 
   it('does not report a PREPARE_FOR_SUBMISSION draft as in review — it is an editable draft, not a genuine Apple review', async () => {
@@ -408,6 +457,26 @@ describe('safari adapter — submit (review orchestration, binary uploaded out-o
     expect(result.submitted).toBe(false)
     expect(result.waiting).toBeUndefined()
     expect(result.detail).toMatch(/build attach failed \(409\)/)
+  })
+
+  it('retries a sporadic 401 mid-submit with a freshly signed JWT and finishes submitting', async () => {
+    const unauthorized = { errors: [{ status: '401', code: 'NOT_AUTHORIZED', detail: 'transient' }] }
+    const { fetch, calls } = queueFetch([
+      { status: 200, body: { data: [{ id: 'build-1' }] } }, // builds lookup
+      { status: 401, body: unauthorized }, // version lookup blips 401
+      { status: 200, body: { data: [{ id: 'ver-1', attributes: { versionString: '1.2.0' } }] } }, // retried version lookup
+      { status: 200, body: {} }, // attach build
+      { status: 200, body: { data: [{ id: 'loc-1', attributes: { whatsNew: 'Bug fixes and improvements.' } }] } },
+      { status: 200, body: { data: [{ id: 'sub-1' }] } },
+      { status: 200, body: { data: [{ relationships: { appStoreVersion: { data: { id: 'ver-1' } } } }] } },
+      { status: 200, body: {} }, // PATCH submitted:true
+    ])
+    const result = await createSafariAdapter(fetch, FAST_RETRY).submit(await creds(), { storeItemId: APP_ID }, zip, '1.2.0', 'ios')
+    expect(result.submitted).toBe(true)
+    expect(calls).toHaveLength(8)
+    const auth1 = (calls[1]!.init?.headers as Record<string, string>).authorization
+    const auth2 = (calls[2]!.init?.headers as Record<string, string>).authorization
+    expect(auth2).not.toBe(auth1)
   })
 
   it('refuses to run without a platform', async () => {

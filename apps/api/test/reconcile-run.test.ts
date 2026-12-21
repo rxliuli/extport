@@ -505,6 +505,188 @@ describe('runReconciliation — routine sweep leaves settled targets alone', () 
     expect(calls.some((c) => c.url.endsWith(':fetchStatus'))).toBe(true)
     expect((await targetFor(db, extensionId)).lastReconciledAt).not.toBeNull()
   })
+
+  it('skips an already-settled Safari iOS platform during the sweep while macOS is still in review (Imp Translate incident)', async () => {
+    const { db, extensionId } = await setupSafariScenario({
+      platforms: ['macos', 'ios'],
+      versions: [
+        { version: '0.2.25', status: 'online', platform: 'macos' },
+        { version: '0.2.26', status: 'in_review', platform: 'macos', submittedAt: '2026-12-20T08:38:17.107Z' },
+        { version: '0.2.26', status: 'online', platform: 'ios', submittedAt: '2026-12-20T09:00:34.940Z' },
+      ],
+    })
+    const target = await targetFor(db, extensionId)
+    await soloTarget(db, target.id)
+    await db
+      .update(publishTargets)
+      .set({ lastReconciledAt: '2026-12-21T02:30:00.000Z' })
+      .where(eq(publishTargets.id, target.id))
+
+    const { fetch, calls } = routedFetch([
+      {
+        test: (u) => u.includes('/appStoreVersions') && u.includes('=MAC_OS'),
+        respond: () => ({
+          status: 200,
+          body: {
+            data: [
+              ascVersion('0.2.26', 'WAITING_FOR_REVIEW'),
+              ascVersion('0.2.25', 'READY_FOR_DISTRIBUTION'),
+            ],
+          },
+        }),
+      },
+      {
+        test: (u) => u.includes('/appStoreVersions') && u.includes('=IOS'),
+        respond: () => ({
+          status: 401,
+          body: { errors: [{ status: '401', code: 'NOT_AUTHORIZED', detail: 'should not be called' }] },
+        }),
+      },
+    ])
+    globalThis.fetch = fetch
+    const { notifier, sent } = recordingNotifier()
+
+    const summary = await runReconciliation(env, db, {}, notifier)
+    expect(summary).toEqual({ processed: 1, submitted: 0, blocked: 0, errors: 0, skipped: 0 })
+    expect(calls.some((c) => c.url.includes('=MAC_OS'))).toBe(true)
+    expect(calls.some((c) => c.url.includes('=IOS'))).toBe(false)
+    expect((await targetFor(db, extensionId)).lastErrorDetail).toBeNull()
+    expect(sent).toHaveLength(0)
+  })
+
+  it('skips an untracked Safari iOS platform on a macOS-only app (platforms: null) during the sweep even while macOS is in review (Gmail Notifier incident)', async () => {
+    const { db, extensionId } = await setupSafariScenario({
+      versions: [
+        { version: '0.5.12', status: 'online', platform: 'macos' },
+        { version: '0.5.13', status: 'in_review', platform: 'macos', submittedAt: '2026-12-17T07:23:19.279Z' },
+      ],
+    })
+    const target = await targetFor(db, extensionId)
+    await soloTarget(db, target.id)
+    await db
+      .update(publishTargets)
+      .set({ lastReconciledAt: '2026-12-18T04:30:00.000Z' })
+      .where(eq(publishTargets.id, target.id))
+
+    const { fetch, calls } = routedFetch([
+      {
+        test: (u) => u.includes('/appStoreVersions') && u.includes('=MAC_OS'),
+        respond: () => ({
+          status: 200,
+          body: {
+            data: [
+              ascVersion('0.5.13', 'WAITING_FOR_REVIEW'),
+              ascVersion('0.5.12', 'READY_FOR_DISTRIBUTION'),
+            ],
+          },
+        }),
+      },
+      {
+        test: (u) => u.includes('/appStoreVersions') && u.includes('=IOS'),
+        respond: () => ({ status: 401, body: { errors: [{ status: '401', code: 'NOT_AUTHORIZED' }] } }),
+      },
+    ])
+    globalThis.fetch = fetch
+    const { notifier, sent } = recordingNotifier()
+
+    const summary = await runReconciliation(env, db, {}, notifier)
+    expect(summary).toEqual({ processed: 1, submitted: 0, blocked: 0, errors: 0, skipped: 0 })
+    expect(calls.some((c) => c.url.includes('=MAC_OS'))).toBe(true)
+    expect(calls.some((c) => c.url.includes('=IOS'))).toBe(false)
+    expect(sent).toHaveLength(0)
+  })
+
+  it('retries only the errored Safari platform on the sweep and records recovery when it succeeds', async () => {
+    const { db, extensionId } = await setupSafariScenario({
+      platforms: ['macos', 'ios'],
+      versions: [
+        { version: '0.2.26', status: 'online', platform: 'macos' },
+        { version: '0.2.26', status: 'online', platform: 'ios' },
+      ],
+    })
+    const target = await targetFor(db, extensionId)
+    await soloTarget(db, target.id)
+    await db
+      .update(publishTargets)
+      .set({
+        lastReconciledAt: '2026-12-21T03:00:13.963Z',
+        lastErrorDetail: 'ios: app store connect versions lookup failed (401)',
+        lastErrors: [{ platform: 'ios', status: 401, code: 'NOT_AUTHORIZED', message: 'ios failed' }],
+        lastErrorAt: '2026-12-21T03:00:14.213Z',
+      })
+      .where(eq(publishTargets.id, target.id))
+
+    const { fetch, calls } = routedFetch([
+      {
+        test: (u) => u.includes('/appStoreVersions') && u.includes('=IOS'),
+        respond: () => ({ status: 200, body: { data: [ascVersion('0.2.26', 'READY_FOR_DISTRIBUTION')] } }),
+      },
+    ])
+    globalThis.fetch = fetch
+    const { notifier, sent } = recordingNotifier()
+
+    const summary = await runReconciliation(env, db, {}, notifier)
+    expect(summary).toEqual({ processed: 1, submitted: 0, blocked: 0, errors: 0, skipped: 0 })
+    expect(calls.some((c) => c.url.includes('=IOS'))).toBe(true)
+    expect(calls.some((c) => c.url.includes('=MAC_OS'))).toBe(false)
+    expect((await targetFor(db, extensionId)).lastErrorDetail).toBeNull()
+    expect((await targetFor(db, extensionId)).lastErrors).toBeNull()
+    expect(await eventsFor(db, extensionId)).toMatchObject([{ type: 'recovered' }])
+    expect(sent).toHaveLength(0)
+  })
+
+  it('store-scoped reconcile only polls the requested store and leaves sibling stores untouched', async () => {
+    const { db, tenantId, extensionId } = await setupChromeScenario({
+      versions: [{ version: '1.0.0', status: 'online' }],
+    })
+    const [tenant] = await db.select().from(tenants).where(eq(tenants.id, tenantId))
+    const dek = await tenantDek(env, tenant!)
+    const firefoxCredId = newId('storeCredential')
+    await db.insert(storeCredentials).values({
+      id: firefoxCredId,
+      tenantId,
+      store: 'firefox',
+      label: 'firefox',
+      hint: '0002',
+      encryptedPayload: await encryptJson(dek, { jwtIssuer: 'user:1', jwtSecret: 'secret' }),
+      keyVersion: tenant!.dekKeyVersion,
+    })
+    await db.insert(publishTargets).values({
+      id: newId('publishTarget'),
+      tenantId,
+      extensionId,
+      store: 'firefox',
+      storeItemId: 'addon-slug',
+      credentialId: firefoxCredId,
+    })
+    await db.insert(deploymentVersions).values({
+      id: newId('deploymentVersion'),
+      tenantId,
+      extensionId,
+      store: 'firefox',
+      version: '1.0.0',
+      status: 'online',
+    })
+
+    const { fetch, calls } = routedFetch([
+      ...chromeRoutes({
+        fetchStatus: {
+          publishedItemRevisionStatus: { state: 'PUBLISHED', distributionChannels: [{ crxVersion: '1.0.0' }] },
+        },
+      }),
+      {
+        test: (u) => u.includes('addons.mozilla.org'),
+        respond: () => ({ status: 500, body: 'should not be called' }),
+      },
+    ])
+    globalThis.fetch = fetch
+    const { notifier } = recordingNotifier()
+
+    const summary = await runReconciliation(env, db, { tenantId, extensionId, store: 'chrome' }, notifier)
+    expect(summary).toEqual({ processed: 1, submitted: 0, blocked: 0, errors: 0, skipped: 0 })
+    expect(calls.some((c) => c.url.endsWith(':fetchStatus'))).toBe(true)
+    expect(calls.some((c) => c.url.includes('addons.mozilla.org'))).toBe(false)
+  })
 })
 
 describe('runReconciliation — baseline discovery', () => {

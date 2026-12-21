@@ -1,7 +1,7 @@
 import { compareVersions } from '@extport/shared'
 import type { SafariCredentials, CredentialCheck, StoreAdapter, StoreState, StoreTarget, SubmissionResult } from './types'
 import { signJwtES256 } from './jwt'
-import { DEFAULT_RETRY, fetchWithRetry, truncate, type FetchLike, type RetryOptions, storeApiError, submitFailure, fetchWithTimeout } from './util'
+import { DEFAULT_RETRY, fetchWithRetry, sleep, truncate, type FetchLike, type RetryOptions, storeApiError, submitFailure, fetchWithTimeout } from './util'
 
 const API_BASE = 'https://api.appstoreconnect.apple.com'
 
@@ -65,13 +65,16 @@ function ascPlatform(platform: string | undefined): string {
   return mapped
 }
 
+/** Backdate `iat` slightly so minor forward clock skew vs Apple edge nodes never trips 401 NOT_AUTHORIZED. */
+const ASC_JWT_IAT_SKEW_SECONDS = 30
+
 /** App Store Connect: ES256 JWT from a .p8 key (App Manager role recommended). */
 export async function ascAuthHeader(credentials: SafariCredentials): Promise<string> {
   const now = Math.floor(Date.now() / 1000)
   const jwt = await signJwtES256(
     {
       iss: credentials.issuerId,
-      iat: now,
+      iat: now - ASC_JWT_IAT_SKEW_SECONDS,
       exp: now + 600,
       aud: 'appstoreconnect-v1',
     },
@@ -80,17 +83,46 @@ export async function ascAuthHeader(credentials: SafariCredentials): Promise<str
   return `Bearer ${jwt}`
 }
 
+/**
+ * Wraps an ASC fetch call with a cached JWT and a single fresh-JWT retry on
+ * 401. Production history (7 incidents 2026-09 -> 2026-12): App Store Connect
+ * occasionally rejects one request with 401 NOT_AUTHORIZED while immediately
+ * adjacent requests using the same .p8 key succeed. Because 401 is rejected at
+ * the auth gateway before the endpoint executes, one retry with a freshly
+ * signed token is safe across GET/POST/PATCH, while a genuinely bad credential
+ * still fails promptly on the second response.
+ */
+function createAscFetch(
+  credentials: SafariCredentials,
+  fetchImpl: FetchLike,
+  retry: RetryOptions,
+  initialAuthorization?: string,
+): FetchLike {
+  let authorization = initialAuthorization ?? null
+  return async (input, init) => {
+    if (!authorization) authorization = await ascAuthHeader(credentials)
+    const withAuth = (auth: string): RequestInit => {
+      const headers = new Headers(init?.headers)
+      headers.set('authorization', auth)
+      return { ...init, headers: Object.fromEntries(headers.entries()) }
+    }
+    const res = await fetchImpl(input, withAuth(authorization))
+    if (res.status !== 401 || retry.attempts <= 1) return res
+    await sleep(retry.baseDelayMs)
+    authorization = await ascAuthHeader(credentials)
+    return fetchImpl(input, withAuth(authorization))
+  }
+}
+
 const RELEVANT_STATES = [...LIVE_STATES, ...IN_REVIEW_STATES, ...REJECTED_STATES, ...CANCELLED_STATES]
 
-async function getState(credentials: SafariCredentials, appId: string, platform: string, fetchImpl: FetchLike): Promise<StoreState> {
-  const authorization = await ascAuthHeader(credentials)
+async function getState(appId: string, platform: string, ascFetch: FetchLike): Promise<StoreState> {
   // No `sort` param exists on this endpoint (confirmed against the API docs —
   // requesting one is a 400) — filter server-side by platform and by the
   // states we actually care about instead of paging through everything and
   // hoping the version we want is in a small, arbitrarily-ordered page.
-  const res = await fetchImpl(
+  const res = await ascFetch(
     `${API_BASE}/v1/apps/${appId}/appStoreVersions?limit=10&filter[platform]=${ascPlatform(platform)}&filter[appVersionState]=${RELEVANT_STATES.join(',')}&fields[appStoreVersions]=versionString,appVersionState`,
-    { headers: { authorization } },
   )
   if (!res.ok) throw storeApiError('app store connect versions lookup failed', res.status, await res.text())
   const body = (await res.json()) as {
@@ -141,14 +173,12 @@ interface AscResource {
  * already-added item).
  */
 async function submit(
-  credentials: SafariCredentials,
   appId: string,
   version: string,
   platform: string,
-  fetchImpl: FetchLike,
+  ascFetch: FetchLike,
 ): Promise<SubmissionResult> {
-  const authorization = await ascAuthHeader(credentials)
-  const headers = { authorization, 'content-type': 'application/json' }
+  const headers = { 'content-type': 'application/json' }
   const platformValue = ascPlatform(platform)
 
   const fail = async (step: string, res: Response): Promise<SubmissionResult> =>
@@ -157,9 +187,8 @@ async function submit(
   // 1. A processed build must already exist — uploaded out-of-band by the
   //    tenant's macOS pipeline. Until it appears this is a normal wait, not
   //    an error.
-  const buildsRes = await fetchImpl(
+  const buildsRes = await ascFetch(
     `${API_BASE}/v1/builds?filter[app]=${appId}&filter[preReleaseVersion.version]=${encodeURIComponent(version)}&filter[preReleaseVersion.platform]=${platformValue}&filter[processingState]=VALID&filter[expired]=false&limit=1`,
-    { headers: { authorization } },
   )
   if (!buildsRes.ok) return fail('build lookup', buildsRes)
   const build = ((await buildsRes.json()) as { data?: AscResource[] }).data?.[0]
@@ -174,9 +203,8 @@ async function submit(
   // 2. Adopt or create the appStoreVersion. The lookup is by editable state,
   //    NOT by versionString — see EDITABLE_VERSION_STATES for why an occupied
   //    slot under a different number must be renamed, not created around.
-  const versionsRes = await fetchImpl(
+  const versionsRes = await ascFetch(
     `${API_BASE}/v1/apps/${appId}/appStoreVersions?filter[platform]=${platformValue}&filter[appVersionState]=${EDITABLE_VERSION_STATES.join(',')}&fields[appStoreVersions]=versionString&limit=1`,
-    { headers: { authorization } },
   )
   if (!versionsRes.ok) return fail('version lookup', versionsRes)
   let appStoreVersion = ((await versionsRes.json()) as { data?: AscResource[] }).data?.[0]
@@ -192,7 +220,7 @@ async function submit(
           detail: `App Store Connect already has an editable ${platform} version ${existing}, newer than the queued v${version} — resolve it in App Store Connect; extport won't rename it downward`,
         }
       }
-      const renameRes = await fetchImpl(`${API_BASE}/v1/appStoreVersions/${appStoreVersion.id}`, {
+      const renameRes = await ascFetch(`${API_BASE}/v1/appStoreVersions/${appStoreVersion.id}`, {
         method: 'PATCH',
         headers,
         body: JSON.stringify({
@@ -202,7 +230,7 @@ async function submit(
       if (!renameRes.ok) return fail('version rename', renameRes)
     }
   } else {
-    const createRes = await fetchImpl(`${API_BASE}/v1/appStoreVersions`, {
+    const createRes = await ascFetch(`${API_BASE}/v1/appStoreVersions`, {
       method: 'POST',
       headers,
       body: JSON.stringify({
@@ -218,7 +246,7 @@ async function submit(
   }
 
   // 3. Attach the build to the version.
-  const attachRes = await fetchImpl(`${API_BASE}/v1/appStoreVersions/${appStoreVersion.id}/relationships/build`, {
+  const attachRes = await ascFetch(`${API_BASE}/v1/appStoreVersions/${appStoreVersion.id}/relationships/build`, {
     method: 'PATCH',
     headers,
     body: JSON.stringify({ data: { type: 'builds', id: build.id } }),
@@ -232,16 +260,15 @@ async function submit(
   //     not in valid state"). Fill exactly the localizations that are empty;
   //     notes someone hand-wrote in App Store Connect always win. Default
   //     text matches safari-webext-publish-action's release-notes default.
-  const locsRes = await fetchImpl(
+  const locsRes = await ascFetch(
     `${API_BASE}/v1/appStoreVersions/${appStoreVersion.id}/appStoreVersionLocalizations?limit=50`,
-    { headers: { authorization } },
   )
   if (!locsRes.ok) return fail('localizations lookup', locsRes)
   const localizations = ((await locsRes.json()) as { data?: AscResource[] }).data ?? []
   for (const localization of localizations) {
     const whatsNew = localization.attributes?.whatsNew
     if (typeof whatsNew === 'string' && whatsNew.trim()) continue
-    const notesRes = await fetchImpl(`${API_BASE}/v1/appStoreVersionLocalizations/${localization.id}`, {
+    const notesRes = await ascFetch(`${API_BASE}/v1/appStoreVersionLocalizations/${localization.id}`, {
       method: 'PATCH',
       headers,
       body: JSON.stringify({
@@ -260,15 +287,14 @@ async function submit(
   //    Filter iOS v0.0.73 → v0.0.77, 2026-11-23. Canceling the stale
   //    UNRESOLVED_ISSUES submission detaches the version so the new/draft
   //    submission can accept it.
-  const openRes = await fetchImpl(
+  const openRes = await ascFetch(
     `${API_BASE}/v1/apps/${appId}/reviewSubmissions?filter[platform]=${platformValue}&filter[state]=READY_FOR_REVIEW,UNRESOLVED_ISSUES&limit=10`,
-    { headers: { authorization } },
   )
   if (!openRes.ok) return fail('review submission lookup', openRes)
   const openSubmissions = ((await openRes.json()) as { data?: AscResource[] }).data ?? []
   for (const stale of openSubmissions) {
     if (stale.attributes?.state !== 'UNRESOLVED_ISSUES') continue
-    const cancelRes = await fetchImpl(`${API_BASE}/v1/reviewSubmissions/${stale.id}`, {
+    const cancelRes = await ascFetch(`${API_BASE}/v1/reviewSubmissions/${stale.id}`, {
       method: 'PATCH',
       headers,
       body: JSON.stringify({
@@ -279,7 +305,7 @@ async function submit(
   }
   let submission = openSubmissions.find((s) => s.attributes?.state !== 'UNRESOLVED_ISSUES')
   if (!submission) {
-    const createSubRes = await fetchImpl(`${API_BASE}/v1/reviewSubmissions`, {
+    const createSubRes = await ascFetch(`${API_BASE}/v1/reviewSubmissions`, {
       method: 'POST',
       headers,
       body: JSON.stringify({
@@ -302,14 +328,12 @@ async function submit(
   //    reviewSubmission" that stalled a real release (Twitter Filter macOS
   //    v0.0.66, 2026-08-13: the first attempt died after this step, and
   //    every resume then tripped over its own leftover item).
-  const itemsRes = await fetchImpl(`${API_BASE}/v1/reviewSubmissions/${submission.id}/items?limit=50&include=appStoreVersion`, {
-    headers: { authorization },
-  })
+  const itemsRes = await ascFetch(`${API_BASE}/v1/reviewSubmissions/${submission.id}/items?limit=50&include=appStoreVersion`)
   if (!itemsRes.ok) return fail('submission items lookup', itemsRes)
   const items = ((await itemsRes.json()) as { data?: { relationships?: { appStoreVersion?: { data?: { id?: string } } } }[] }).data ?? []
   const alreadyAdded = items.some((item) => item.relationships?.appStoreVersion?.data?.id === appStoreVersion.id)
   if (!alreadyAdded) {
-    const addItemRes = await fetchImpl(`${API_BASE}/v1/reviewSubmissionItems`, {
+    const addItemRes = await ascFetch(`${API_BASE}/v1/reviewSubmissionItems`, {
       method: 'POST',
       headers,
       body: JSON.stringify({
@@ -337,7 +361,7 @@ async function submit(
   }
 
   // 6. Submit for review.
-  const submitRes = await fetchImpl(`${API_BASE}/v1/reviewSubmissions/${submission.id}`, {
+  const submitRes = await ascFetch(`${API_BASE}/v1/reviewSubmissions/${submission.id}`, {
     method: 'PATCH',
     headers,
     body: JSON.stringify({ data: { type: 'reviewSubmissions', id: submission.id, attributes: { submitted: true } } }),
@@ -347,12 +371,10 @@ async function submit(
   return { submitted: true, detail: `submitted ${platform} v${version} (build ${build.id}) for App Store review` }
 }
 
-async function withdraw(credentials: SafariCredentials, appId: string, platform: string | undefined, fetchImpl: FetchLike): Promise<void> {
-  const authorization = await ascAuthHeader(credentials)
+async function withdraw(appId: string, platform: string | undefined, ascFetch: FetchLike): Promise<void> {
   const platformFilter = platform ? `&filter[platform]=${ascPlatform(platform)}` : ''
-  const lookupRes = await fetchImpl(
+  const lookupRes = await ascFetch(
     `${API_BASE}/v1/apps/${appId}/reviewSubmissions?filter[state]=WAITING_FOR_REVIEW,IN_REVIEW${platformFilter}&limit=1`,
-    { headers: { authorization } },
   )
   if (!lookupRes.ok) {
     throw storeApiError('app store connect review submission lookup failed', lookupRes.status, await lookupRes.text())
@@ -361,9 +383,9 @@ async function withdraw(credentials: SafariCredentials, appId: string, platform:
   const submission = body.data?.[0]
   if (!submission) return // nothing in flight to cancel
 
-  const cancelRes = await fetchImpl(`${API_BASE}/v1/reviewSubmissions/${submission.id}`, {
+  const cancelRes = await ascFetch(`${API_BASE}/v1/reviewSubmissions/${submission.id}`, {
     method: 'PATCH',
-    headers: { authorization, 'content-type': 'application/json' },
+    headers: { 'content-type': 'application/json' },
     body: JSON.stringify({
       data: { type: 'reviewSubmissions', id: submission.id, attributes: { canceled: true } },
     }),
@@ -400,14 +422,17 @@ export function createSafariAdapter(rawFetchImpl: FetchLike = (i, o) => fetch(i,
       } catch {
         return { ok: false, reason: 'invalid .p8 private key (could not sign JWT)' }
       }
-      const res = await fetchImpl(`${API_BASE}/v1/apps?limit=1`, { headers: { authorization } })
+      const ascFetch = createAscFetch(credentials, fetchImpl, retry, authorization)
+      const res = await ascFetch(`${API_BASE}/v1/apps?limit=1`)
       if (res.ok) return { ok: true }
       if (res.status >= 500) throw storeApiError('app store connect unavailable', res.status)
       return { ok: false, reason: `app store connect rejected the key: ${truncate(await res.text())}` }
     },
-    getState: (credentials, target: StoreTarget, platform?: string) => getState(credentials, target.storeItemId, platform ?? 'macos', fetchImpl),
+    getState: (credentials, target: StoreTarget, platform?: string) =>
+      getState(target.storeItemId, platform ?? 'macos', createAscFetch(credentials, fetchImpl, retry)),
     submit: (credentials, target, _artifact, version, platform) =>
-      submit(credentials, target.storeItemId, version, platform ?? 'macos', fetchImpl),
-    withdraw: (credentials, target, platform) => withdraw(credentials, target.storeItemId, platform, fetchImpl),
+      submit(target.storeItemId, version, platform ?? 'macos', createAscFetch(credentials, fetchImpl, retry)),
+    withdraw: (credentials, target, platform) =>
+      withdraw(target.storeItemId, platform, createAscFetch(credentials, fetchImpl, retry)),
   }
 }

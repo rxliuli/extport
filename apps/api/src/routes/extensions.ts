@@ -684,7 +684,7 @@ route.post(
     // it, then reconcile in the background in case that's newer than what's
     // live/in-review above and can be submitted right away.
     await queueLatestArtifact(db, tenant.id, extension.id, store)
-    await enqueueReconcile(c.env, { tenantId: tenant.id, extensionId: extension.id })
+    await enqueueReconcile(c.env, { tenantId: tenant.id, extensionId: extension.id, store })
 
     return c.json({ target: created }, 201)
   },
@@ -776,7 +776,7 @@ route.patch(
     // recovery flow after an auto-pause is fix-at-the-store, then one click.
     if (body.enabled === true && !target.enabled) {
       await queueLatestArtifact(db, tenant.id, extension.id, target.store)
-      await enqueueReconcile(c.env, { tenantId: tenant.id, extensionId: extension.id })
+      await enqueueReconcile(c.env, { tenantId: tenant.id, extensionId: extension.id, store: target.store })
     }
     const [updated] = await db.select().from(publishTargets).where(eq(publishTargets.id, target.id))
     return c.json({ target: updated })
@@ -850,7 +850,7 @@ route.post(
       .set({ status: 'skipped', statusDetail: 'withdrawn in the store console — treated as never submitted' })
       .where(and(eq(deploymentVersions.id, inReview.id), eq(deploymentVersions.status, 'in_review')))
     // Whatever was queued behind it can go now — don't make it wait for the cron.
-    await enqueueReconcile(c.env, { tenantId: tenant.id, extensionId: extension.id })
+    await enqueueReconcile(c.env, { tenantId: tenant.id, extensionId: extension.id, store: target.store })
     return c.json({ ok: true })
   },
 )

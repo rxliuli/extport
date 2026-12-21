@@ -214,7 +214,7 @@ route.post(
       if (existing.sha256 === sha256) {
         if (platformsChanged && store) {
           await queueLatestArtifact(db, tenant.id, extension.id, store)
-          await enqueueReconcile(c.env, { tenantId: tenant.id, extensionId: extension.id })
+          await enqueueReconcile(c.env, { tenantId: tenant.id, extensionId: extension.id, store })
         }
         return c.json({ artifact: existing, deduplicated: true, warning })
       }
@@ -290,7 +290,11 @@ route.post(
       await queueLatestArtifact(db, tenant.id, extension.id, s)
     }
     if (targetStores.length > 0) {
-      await enqueueReconcile(c.env, { tenantId: tenant.id, extensionId: extension.id })
+      await enqueueReconcile(c.env, {
+        tenantId: tenant.id,
+        extensionId: extension.id,
+        ...(store ? { store } : {}),
+      })
     }
 
     return c.json({ artifact: created, warning }, 201)

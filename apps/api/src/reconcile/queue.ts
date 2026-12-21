@@ -7,6 +7,8 @@ import { artifacts, deploymentVersions, publishTargets, type Db, type Deployment
 export interface ReconcileJob {
   tenantId: string
   extensionId: string
+  /** Optional single-store scope so pushing/editing one store doesn't poll unrelated stores. */
+  store?: Store
 }
 
 /**
