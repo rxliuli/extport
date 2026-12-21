@@ -11,7 +11,26 @@ from `apps/api` (also `--sort-by reads` / `writes`, `--json`), or the
 with "Last 24 hours" selected. Prefer a 24-hour window when checking a
 change: the 30-day view stays dominated by pre-change traffic for weeks.
 
-## Baseline (30 days to 2026-11-17)
+## Current baseline (30 days to 2026-12-21)
+
+Verified in [#7](https://github.com/rxliuli/extport/issues/7) after `#1`, `#3`, Batch 1 (`f6360c2`), and the PK-prefix rollup delete (`2a6fe07`). Account is on Workers Paid (25B reads/mo, 50M writes/mo, 5 GB storage included — $0 overage).
+
+- **30-day Dashboard (`2026-11-21` – `2026-12-21`, `d1AnalyticsAdaptiveGroups`)**: 1.45M queries (192k read / 1.26M write, -51.6% vs Nov 17), 32.33M rows read\*, 2.18M rows written\*, P50 latency 0.47 ms (P95 0.98 ms / P99 2.49 ms).
+- **Post-`2a6fe07` steady state (`2026-12-09` – `2026-12-20`, 12 full UTC days)**: ~42.1k queries/day (~1.26M / 30d, -58% vs Nov 17), ~675k–759k rows read/day (~20.2M–22.8M / 30d; ~290k–500k on quiet days, ~869k–1.19M on active dashboard/release days), ~61k rows written/day (~1.83M / 30d).
+- **Clean 24h `d1 info` (2026-12-21 01:26 UTC)**: 38,397 queries (6,802 read / 31,595 write), 1,007,252 rows read, 57,910 rows written, 241.33 MB (`241,328,128` B) stored (+66.3 MB / 30d ≈ +2.0–2.2 MB/day; 4.83% of 5 GB included). Hidden nightly gap remains ~0 (`00:15–00:30 UTC` rollup bucket: 7,221 rows read / 27,031 rows written).
+
+| Source (post-`2a6fe07` production traffic)                                                                                | Queries / 30d | Rows read / 30d | Rows written / 30d |
+| ------------------------------------------------------------------------------------------------------------------------- | ------------- | --------------- | ------------------ |
+| `deployment_versions` reconcile sweep & `/extensions/matrix` (`extension_id IN (…)`, ~1,707 rows/run as of Dec 21)        | ~4.6k         | ~5.8M           | —                  |
+| `releases.ts` polling (`deployment_versions` `status='online'` ~1,440/run + `announced_releases` ~408/run + `version IN`) | ~9.5k         | ~5.4M           | —                  |
+| Analytics ping (`POST /v1/analytics/ping`): single-statement `INSERT … SELECT … ON CONFLICT`, ~34k pings/day              | ~1.02M        | ~4.0M           | ~1.05M             |
+| `analytics_daily` dashboard reads (fleet `dim='total'` ~10.9k rows/run + per-extension series)                            | ~850          | ~1.9M           | —                  |
+| `publish_targets` joins & settled-target lock updates (~600–770 claims/day, ~1:1 with `last_reconciled_at`)               | ~62k          | ~1.4M           | ~53k               |
+| Nightly `analytics_daily` rollup batch inserts (~400–500 12-row `INSERT`s/night, 0 read)                                  | ~13k          | ~0              | ~600k–720k         |
+
+\*The raw 30-day Dashboard totals include pre-Batch-1 nightly rollup scans weighted 10× by `d1AnalyticsAdaptiveGroups` adaptive sampling (~14.26M rows read across Nov 30 & Dec 4) plus ~334k one-time index-build writes from migration `0040_d1_batch1_indexes.sql`. In 30-day `d1 insights` (42.12M reads), 50.3% (21.20M across 40 sampled runs on Dec 8 & Dec 16) was one-off ad-hoc console/CLI queries scanning `analytics_daily`, leaving ~20.24M (~675k/day) from production app traffic.
+
+## Historical baseline (30 days to 2026-11-17)
 
 ~3M queries, ~10M rows read, ~2M rows written, 166 MB stored.
 
@@ -79,8 +98,16 @@ index serves — a full scan of `analytics_daily` (~333k rows) each.
   inserted), eliminating the hidden nightly gap (~0; clean 24h `d1 info`
   `rows_read_24h` 868,969 vs `d1 insights` 923,838 at 10:01 UTC,
   [#7](https://github.com/rxliuli/extport/issues/7#issuecomment-7547364138)).
-- The sweep reading all of `deployment_versions` every tick (the slowest
-  regular query, growing with every release):
+- 30-day post-optimization verification (2026-12-21, [#7](https://github.com/rxliuli/extport/issues/7)):
+  confirmed steady-state queries dropped ~58% (~3M → ~1.26M / 30d), hidden
+  nightly rollup gap remained ~0, Batch 1 optimizations (`licenses` 63–64
+  rows/run, `subscriptions` 3 rows/run, `api_keys` 1 write/day) held with zero
+  regressions from recent features, and Workers Paid headroom remained high
+  (<0.15% of 25B reads, <4.5% of 50M writes, 4.83% of 5 GB storage).
+- The sweep and `/extensions/matrix` reading all of `deployment_versions`
+  (now the #1 app reader at ~1,707 rows/run as of 2026-12-21, up +103% from
+  ~840 on 2026-11-17, alongside `releases.ts` polling `status='online'` at
+  1,440 rows/run + `announced_releases` at 408 rows/run):
   [#2](https://github.com/rxliuli/extport/issues/2).
 - Rollup writes into `analytics_daily` (~a third of all rows written) are
   the cost of the per-dimension breakdowns. Reducing them is a product call —
